@@ -537,11 +537,39 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    // Reserve room for the icon and the running count so the count does not
-    // run into the next bar widget. opticalSize keeps the icon from picking up
-    // a left offset when the slot grows.
-    slotSize: Style.bar.iconSlot + Style.space(12)
-    opticalSize: Style.bar.iconSlot + Style.space(1)
+
+    // The running count, because that is the number you glance at the bar
+    // for. Empty when there is nothing to count, so an unconfigured or empty
+    // cluster does not put a lonely 0 on the bar, and on a vertical bar, where
+    // there is no width beside the icon; the tooltip still carries the totals.
+    readonly property string countText:
+      pve.showRunningCount && pve.configured && pve.guests.length > 0 && !vertical
+        ? String(pve.running) : ""
+
+    // Omarchy 4.5 fits iconComponent to the icon size, so a count drawn inside
+    // it shrinks the icon along with it, and it gives the button a label slot
+    // beside the icon for exactly this. 4.0 has neither, and a static
+    // `labelText:` would fail to load there, so the slot is found and bound at
+    // runtime.
+    readonly property bool hasLabelSlot: typeof button.labelText === "string"
+    Component.onCompleted: {
+      if (hasLabelSlot) button.labelText = Qt.binding(function() { return button.countText })
+    }
+
+    TextMetrics {
+      id: countMetrics
+      font.family: button.fontFamily
+      font.pixelSize: button.fontSize
+      text: button.countText
+    }
+
+    // Reserve room for the count so it does not run into the next bar widget.
+    // On 4.0, opticalSize keeps the icon from picking up a left offset when
+    // the slot grows; on 4.5 the label is laid out beside a default canvas.
+    slotSize: hasLabelSlot
+      ? Style.bar.iconSlot + (countText !== "" ? Math.ceil(countMetrics.advanceWidth) + Style.space(4) : 0)
+      : Style.bar.iconSlot + Style.space(12)
+    opticalSize: hasLabelSlot ? Style.bar.iconCanvas : Style.bar.iconSlot + Style.space(1)
     tooltipText: pve.configured
       ? "Proxmox — " + Api.hostLabel(pve.host) + "  ·  " + Model.clusterSummary(pve.guests)
       : "Proxmox — not configured"
@@ -559,13 +587,12 @@ Panel {
           busy: pve.busySlow
         }
 
-        // The running count, because that is the number you glance at the bar
-        // for. Absent when there is nothing to count, so an unconfigured or
-        // empty cluster does not put a lonely 0 on the bar.
+        // 4.0 only; 4.5 draws the count in the label slot. Hidden rather than
+        // left out, because 4.5 measures only visible children.
         Text {
-          visible: pve.showRunningCount && pve.configured && pve.guests.length > 0
+          visible: !button.hasLabelSlot && button.countText !== ""
           anchors.verticalCenter: parent.verticalCenter
-          text: String(pve.running)
+          text: button.countText
           color: root.barIconColor
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
