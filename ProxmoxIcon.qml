@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // A stack of layers: one filled plate on top, two outlined beneath it. Drawn
 // from primitives rather than shipped as an SVG because a 16px bar slot is
@@ -14,8 +15,8 @@ Item {
   id: root
 
   property real iconSize: Style.font.icon
-  property color color: Color.foreground
-  property color badgeColor: Color.urgent
+  property color color: Commons.Color.foreground
+  property color badgeColor: Commons.Color.urgent
   property bool crossed: false
   property bool warning: false
   property bool busy: false
