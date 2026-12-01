@@ -537,12 +537,17 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
+    // Reserve room for the icon and the running count so the count does not
+    // run into the next bar widget. opticalSize keeps the icon from picking up
+    // a left offset when the slot grows.
+    slotSize: Style.bar.iconSlot + Style.space(12)
+    opticalSize: Style.bar.iconSlot + Style.space(1)
     tooltipText: pve.configured
       ? "Proxmox — " + Api.hostLabel(pve.host) + "  ·  " + Model.clusterSummary(pve.guests)
       : "Proxmox — not configured"
     iconComponent: Component {
       Row {
-        spacing: Style.space(5)
+        spacing: Style.space(6)
 
         ProxmoxIcon {
           anchors.verticalCenter: parent.verticalCenter
