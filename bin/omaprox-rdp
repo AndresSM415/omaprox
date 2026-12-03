@@ -207,9 +207,14 @@ emit_args() {
   printf '/u:%s\n' "$1"
   printf '/p:%s\n' "$2"
   [[ -n $3 ]] && printf '/d:%s\n' "$3"
-  # Proxmox self-signs, and a workgroup Windows box signs its own RDP
-  # certificate too, so verification would refuse every connection.
-  printf '/cert:ignore\n'
+  # A workgroup Windows box signs its own RDP certificate, so there is no CA to
+  # check it against. Trust on first use instead, as SSH does with known_hosts:
+  # the first connection stores the certificate in FreeRDP's
+  # ~/.config/freerdp/server/, and from then on a different one is refused
+  # before any credentials are sent. `deny` makes that refusal unconditional:
+  # with tofu alone, FreeRDP asks "Do you trust the above certificate?" on
+  # stdin, and the answer should not depend on what stdin happens to be.
+  printf '/cert:tofu,deny\n'
   # NTLM only. Without this FreeRDP tries Kerberos first and, on a machine with
   # a stock /etc/krb5.conf whose default_realm is ATHENA.MIT.EDU, spends several
   # seconds failing against MIT's realm and fills the screen with errors that
@@ -241,9 +246,26 @@ reachable() {
 }
 
 REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|ACCESS_DENIED|AUTHENTICATION_FAILED)"
+# The certificate is not the one stored on first use. FreeRDP aborts the TLS
+# handshake within milliseconds, before CredSSP sends anything, but does not
+# always exit afterwards, so this has to be matched rather than waited out: a
+# connection still running after the watch window counts as authenticated.
+CERT_REFUSED_RE="ERRCONNECT_TLS_CONNECT_FAILED|certificate not trusted"
+
+# Where FreeRDP keeps the certificate it trusted on first use for this address.
+known_cert_file() {
+  local host=$ADDRESS port=3389
+  case $ADDRESS in
+    \[*\]:*) host=${ADDRESS%]:*}; host=${host#[}; port=${ADDRESS##*]:} ;;
+    \[*\])   host=${ADDRESS#[}; host=${host%]} ;;
+    *:*)     host=${ADDRESS%:*}; port=${ADDRESS##*:} ;;
+  esac
+  printf '%s/freerdp/server/%s_%s.pem' "${XDG_CONFIG_HOME:-$HOME/.config}" "$host" "$port"
+}
 
 # Start the real session and watch it just long enough to tell whether the login
-# was accepted. 0 = connected, 1 = refused, 2 = could not reach the host.
+# was accepted. 0 = connected, 1 = refused, 2 = could not reach the host,
+# 3 = the machine's certificate is not the one trusted on first use.
 #
 # There is deliberately no separate +auth-only probe. Authenticating, dropping
 # the connection and immediately reconnecting makes Windows spend a minute or
@@ -274,6 +296,10 @@ launch_watched() {
     _ "$args_file" "$log" &
 
   while ((waited < 24)); do
+    if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then
+      rm -f "$log" "$args_file"
+      return 3
+    fi
     if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then
       rm -f "$log" "$args_file"
       return 1
@@ -380,7 +406,7 @@ if [[ ! -t 0 ]]; then
       launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN"
       case $? in
         0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # connected, migrate any legacy entry
-        2) ;;                 # host down — fall through so the terminal says so
+        2|3) ;;               # host down or certificate changed — the terminal says which; the password is not the problem
         *) forget ;;          # refused — stop trying them and ask again
       esac
     fi
@@ -444,6 +470,22 @@ for attempt in 1 2 3; do
         read -rp "  press enter to close "
         exit 1
       fi
+      ;;
+    3)
+      echo "certificate changed"
+      echo
+      echo "  $ADDRESS presented a different certificate from the one trusted the"
+      echo "  first time you connected, so nothing was sent to it."
+      echo
+      echo "  Expected after reinstalling Windows or renewing its RDP certificate."
+      echo "  If that is what happened, forget the old one and connect again:"
+      echo
+      echo "    rm $(printf '%q' "$(known_cert_file)")"
+      echo
+      echo "  If it is not, find out what is answering at $ADDRESS first."
+      echo
+      read -rp "  press enter to close "
+      exit 1
       ;;
     *)
       echo "rejected"

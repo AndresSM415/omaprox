@@ -208,7 +208,7 @@ function normalizeWebUrl(value) {
 // `-H "Authorization: PVEAPIToken=…"` argument would hand the secret to every
 // process on the machine.
 //
-// Boolean options are bare words in a curl config — `insecure = true` is
+// Boolean options are bare words in a curl config — `silent = true` is
 // rejected as trailing garbage and kills the whole request.
 // Nothing a Proxmox cluster legitimately answers with comes close to this —
 // `cluster/resources` on a large cluster is a few hundred KB. It exists to
@@ -216,6 +216,14 @@ function normalizeWebUrl(value) {
 // the collector on the other end buffers a whole response in memory, and that
 // process is the entire Omarchy desktop, not just this widget.
 var MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+// A value inside a double-quoted curl config parameter. curl reads `\\` and
+// `\"` as escapes there, and a line break would end the line and start a new
+// option, so a path or host containing either cannot add options of its own.
+function curlQuote(value) {
+  return '"' + String(value).replace(/[\r\n]/g, "")
+    .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+}
 
 function curlConfig(token, url, options) {
   var opts = options || {};
@@ -227,18 +235,21 @@ function curlConfig(token, url, options) {
     // Content-Length: a chunked flood aborts at the limit with exit 63.
     // Measured, not assumed.
     "max-filesize = " + MAX_RESPONSE_BYTES,
-    'header = "Authorization: PVEAPIToken=' + token + '"',
+    "header = " + curlQuote("Authorization: PVEAPIToken=" + token),
     'header = "Accept: application/json"',
   ];
-  // An explicit CA always wins: someone who went to the trouble of pointing at
-  // one means to verify against it, whatever the verify setting says.
-  if (opts.caCert) lines.push('cacert = "' + opts.caCert + '"');
-  else if (!opts.verifyTls) lines.push("insecure");
+  // The certificate is always verified, and there is deliberately no way to
+  // turn that off: the token travels in the first request, so an unverified
+  // connection hands it to whoever answers at that address. A stock Proxmox
+  // signs its certificate with the cluster's own CA (pve-root-ca.pem), which
+  // is what caCert is for; without one, curl checks against the system's
+  // trusted CAs, which covers a node behind a real certificate.
+  if (opts.caCert) lines.push("cacert = " + curlQuote(opts.caCert));
   // The status code is appended on its own line because Proxmox answers 401
   // with a body that is either empty or indistinguishable from a successful
   // one, so the body alone cannot tell a rejected token from an empty cluster.
   lines.push('write-out = "\\n%{http_code}"');
-  lines.push('url = "' + url + '"');
+  lines.push("url = " + curlQuote(url));
   return lines.join("\n") + "\n";
 }
 

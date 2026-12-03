@@ -91,6 +91,14 @@ Item {
   property bool statusRefreshing: false
   property double lastRefreshMs: 0
   property string lastError: ""
+  // The last request failed because the server's certificate did not verify
+  // (curl exit 60) or the CA file could not be used (77). The panel trades the
+  // guest list for the steps that fix it, since nothing else will load until
+  // it is fixed.
+  property bool tlsUntrusted: false
+  // Of those, the CA file itself is the problem: missing (curl 8 rejects the
+  // option outright, exit 2) or not a CA it can read (77).
+  property bool caUnusable: false
   property string actionStatus: ""
   property bool rdpAvailable: true
 
@@ -135,8 +143,20 @@ Item {
   readonly property bool showTemplates: boolSetting("showTemplates", false)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
-  readonly property bool verifyTls: boolSetting("verifyTls", false)
-  readonly property string caCert: String(setting("caCert", "") || "").trim()
+  // The certificate is always verified (see Api.curlConfig). A stock Proxmox
+  // signs it with the cluster's own CA, so the usual fix is to copy that CA
+  // next to the token file once; it is picked up from there without a setting.
+  // An explicit caCert overrides that, and with neither, curl uses the
+  // system's trusted CAs.
+  readonly property string caCertSetting: String(setting("caCert", "") || "").trim()
+  readonly property string credentialsDir:
+    credentialsPath.slice(0, credentialsPath.lastIndexOf("/"))
+  readonly property string defaultCaPath: credentialsDir + "/pve-root-ca.pem"
+  property bool defaultCaPresent: false
+  readonly property string caCert: caCertSetting !== "" ? caCertSetting
+    : (defaultCaPresent ? defaultCaPath : "")
+  readonly property string caSource: caCertSetting !== "" ? "setting"
+    : (defaultCaPresent ? "default" : "system")
   readonly property string nodeSshUser: String(setting("nodeSshUser", "root") || "root")
   readonly property string guestSshUser: String(setting("guestSshUser", "root") || "root")
   // Empty means "let FreeRDP ask". There is deliberately no password setting to
@@ -249,6 +269,23 @@ Item {
     }
   }
 
+  // The cluster CA, if it has been copied next to the token file. Watched, so
+  // copying it in fixes a panel that is showing the certificate steps without
+  // a restart: the next request goes out verified against it straight away.
+  // Its directory is the token's, which ensureCredentialDir has created.
+  FileView {
+    id: defaultCaFile
+    path: root.defaultCaPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      root.defaultCaPresent = true
+      root.refresh()
+    }
+    onLoadFailed: root.defaultCaPresent = false
+  }
+
   // Same watcher-on-a-missing-directory hazard as the token file above, and
   // the same fix: create the directory before the FileView below is built.
   Process {
@@ -325,10 +362,7 @@ Item {
     function send(url, onDone) {
       if (req.running) return false
       req.handler = onDone
-      req.configText = Api.curlConfig(root.token, url, {
-        verifyTls: root.verifyTls,
-        caCert: root.caCert
-      })
+      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert })
       req.command = Api.curlGet()
       req.stdinEnabled = true
       req.running = true
@@ -363,6 +397,16 @@ Item {
         // its stderr does — the wrong port and a bad certificate both produce
         // walls of text that bury which one it was.
         root.lastError = label + ": " + root.curlFailure(exitCode, errorText)
+        // Only a verdict on the certificate changes this. A timeout or a
+        // refused connection says nothing about it either way.
+        var caFault = exitCode === 77 || (exitCode === 2 && root.caCert !== "")
+        if (exitCode === 60 || caFault) {
+          root.tlsUntrusted = true
+          root.caUnusable = caFault
+        } else if (exitCode !== 6 && exitCode !== 7 && exitCode !== 28) {
+          root.tlsUntrusted = false
+          root.caUnusable = false
+        }
         if (onFail) onFail()
         return
       }
@@ -383,17 +427,21 @@ Item {
         return
       }
       root.lastError = ""
+      root.tlsUntrusted = false
+      root.caUnusable = false
       assign(response.data)
     }
   }
 
   function curlFailure(exitCode, errorText) {
+    if (exitCode === 2 && root.caCert !== "") return "cannot use the CA file " + root.caCert
     switch (exitCode) {
     case 6: return "cannot resolve " + Api.normalizeHost(root.host)
     case 7: return "cannot connect to " + Api.normalizeHost(root.host)
     case 28: return "timed out talking to " + Api.normalizeHost(root.host)
-    case 35:
-    case 60: return "TLS rejected — Proxmox self-signs, so leave certificate verification Off or point caCert at your CA"
+    case 35: return "TLS handshake failed with " + Api.normalizeHost(root.host)
+    case 60: return "certificate not trusted"
+    case 77: return "cannot use the CA file " + root.caCert
     }
     return errorText !== "" ? errorText : "curl exited " + exitCode
   }

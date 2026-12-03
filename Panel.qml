@@ -95,6 +95,9 @@ Panel {
   readonly property var rows: {
     if (!pve.credentialsLoaded) return []
     if (!pve.configured) return setupRows()
+    // Nothing else can load until the certificate verifies, and a list left
+    // over from before would look current when it is not.
+    if (pve.tlsUntrusted) return tlsRows()
     var state = pve.modelState()
     state.filter = root.filter
     // Search reaches every guest from anywhere, including from inside one.
@@ -202,6 +205,47 @@ Panel {
     for (var i = 0; i < steps.length; i++) {
       steps[i].section = "SETUP"
       steps[i].sectionTitle = i === 0 ? "SETUP" : ""
+      steps[i].index = i
+      rows.push(steps[i])
+    }
+    return rows
+  }
+
+  // The certificate did not verify. The usual cause is a stock Proxmox, whose
+  // certificate is signed by the cluster's own CA, so the fix is one copy; the
+  // command row copies itself on Enter or a click, because the hero line that
+  // carries the error is uppercased and cut to one line.
+  function tlsRows() {
+    var steps = []
+    var host = Api.hostAuthority(pve.host)
+    if (pve.caSource === "setting") {
+      steps.push({ kind: "note", key: "tls-custom", selectable: false,
+        name: pve.caUnusable
+          ? "\"caCert\" points at " + pve.caCert + ", which is missing or not a PEM certificate."
+          : "Proxmox's certificate does not verify against " + pve.caCert
+            + ". Check that this is the CA that signed it, and that \"" + host
+            + "\" is one of the names the certificate lists." })
+    } else {
+      steps.push({ kind: "note", key: "tls-why", selectable: false,
+        name: pve.caSource === "default"
+          ? "Proxmox's certificate does not verify against " + pve.defaultCaPath
+            + ". Copy it again from this cluster:"
+          : "Proxmox's certificate is not trusted yet. A stock install signs it with the cluster's own CA. Copy that once:" })
+      var command = "scp " + pve.nodeSshUser + "@" + host
+        + ":/etc/pve/pve-root-ca.pem " + pve.defaultCaPath
+      steps.push({ kind: "note", key: "tls-command", name: command, copy: command })
+      steps.push({ kind: "note", key: "tls-pickup", selectable: false,
+        name: "Omaprox picks it up from there by itself. Signed by your own CA instead? Point \"caCert\" at its PEM file." })
+    }
+    steps.push({
+      kind: "note", key: "tls-readme",
+      name: "Certificate setup in the README — github.com/AndresSM415/omaprox",
+      link: "https://github.com/AndresSM415/omaprox#tls"
+    })
+    var rows = []
+    for (var i = 0; i < steps.length; i++) {
+      steps[i].section = "CERTIFICATE"
+      steps[i].sectionTitle = i === 0 ? "CERTIFICATE" : ""
       steps[i].index = i
       rows.push(steps[i])
     }
@@ -376,7 +420,8 @@ Panel {
     var row = currentRow
     if (!row) return
     if (row.kind === "note") {
-      if (row.link) pve.openUrl(row.link)
+      if (row.copy) pve.copyToClipboard(row.copy, "command")
+      else if (row.link) pve.openUrl(row.link)
       return
     }
     // From the list, Enter drills into a guest or a node; once inside, it has
@@ -507,8 +552,10 @@ Panel {
         hasToken: pve.token !== "",
         host: pve.host,
         resolvedHost: Api.normalizeHost(pve.host),
-        verifyTls: pve.verifyTls,
         caCert: pve.caCert,
+        caSource: pve.caSource,
+        tlsUntrusted: pve.tlsUntrusted,
+        caUnusable: pve.caUnusable,
         configured: pve.configured,
         refreshing: pve.refreshing,
         lastError: pve.lastError,
@@ -806,6 +853,7 @@ Panel {
         anchors.right: parent.right
         text: {
           if (!pve.configured) return "r retry   esc close"
+          if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           // "web" rather than "web ui": with a page pinned to the guest this
           // key stops going to Proxmox, and a legend still promising the
           // Proxmox UI would be describing the behaviour it replaced.
@@ -906,7 +954,7 @@ Panel {
               hasCursor: root.cursorActive && root.cursorIndex === rowItem.index
               // Link rows stay painted as selected: a permanent affordance
               // that the row is actionable, independent of the cursor.
-              current: !!(rowItem.rowData && rowItem.rowData.link)
+              current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy))
 
               Loader {
                 id: rowLoader
@@ -1398,6 +1446,7 @@ Panel {
     property int rowIndex: -1
 
     readonly property bool isLink: !!(note.row && note.row.link)
+    readonly property bool isCopy: !!(note.row && note.row.copy)
 
     implicitHeight: noteText.implicitHeight + Style.spacing.lg
 
@@ -1409,7 +1458,7 @@ Panel {
       anchors.leftMargin: Style.space(8)
       anchors.rightMargin: Style.space(8)
       text: note.row ? String(note.row.name || "") : ""
-      color: note.isLink ? root.foreground : root.dim
+      color: note.isLink || note.isCopy ? root.foreground : root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.WordWrap
@@ -1418,11 +1467,12 @@ Panel {
     MouseArea {
       anchors.fill: parent
       hoverEnabled: true
-      cursorShape: note.isLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+      cursorShape: note.isLink || note.isCopy ? Qt.PointingHandCursor : Qt.ArrowCursor
       onEntered: root.setCursor(note.rowIndex)
       onClicked: {
         root.setCursor(note.rowIndex)
-        if (note.isLink) pve.openUrl(note.row.link)
+        if (note.isCopy) pve.copyToClipboard(note.row.copy, "command")
+        else if (note.isLink) pve.openUrl(note.row.link)
       }
     }
   }

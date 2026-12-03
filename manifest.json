@@ -29,7 +29,6 @@
       "host": "",
       "credentialsPath": "",
       "refreshIntervalSec": 10,
-      "verifyTls": "Off",
       "caCert": "",
       "nodeSshUser": "root",
       "guestSshUser": "root",
@@ -69,21 +68,10 @@
         "defaultValue": 10
       },
       {
-        "key": "verifyTls",
-        "type": "enum",
-        "label": "Verify the TLS certificate",
-        "description": "Off by default because Proxmox ships a self-signed certificate. Turn this On once you have a real certificate, or point 'CA certificate' at your own CA.",
-        "options": [
-          "Off",
-          "On"
-        ],
-        "defaultValue": "Off"
-      },
-      {
         "key": "caCert",
         "type": "path",
         "label": "CA certificate",
-        "description": "PEM file for the CA that signed the Proxmox certificate. Setting this verifies the connection against it, whatever 'Verify the TLS certificate' says.",
+        "description": "PEM file for the CA that signed the Proxmox certificate. Leave empty to use pve-root-ca.pem next to the token file when it is there (the stock Proxmox CA, copied from /etc/pve), or the system's trusted CAs otherwise. The certificate is always verified.",
         "defaultValue": ""
       },
       {

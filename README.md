@@ -34,8 +34,9 @@ its own folder: no hooks, no sudo, no files elsewhere on the system.
 
 ## Connect your cluster
 
-Two steps: create a token in Proxmox, then write it to a file. Until both
-are done the panel shows exactly which one is missing.
+Three steps: create a token in Proxmox, write it to a file, and trust the
+cluster's certificate. Until they are done the panel shows exactly which one
+is missing.
 
 **1. Create a read-only API token.** In the Proxmox web UI, two screens:
 
@@ -71,9 +72,26 @@ The token lives in a file rather than in `shell.json` on purpose:
 machines, and an API token should not travel with it. `host` can still go in
 `shell.json` if you prefer; the file wins when both are set.
 
-**TLS.** Proxmox ships a self-signed certificate, so verification starts
-off. Point `caCert` at your CA, or set `verifyTls` to `On` once the node has
-a real certificate.
+<a name="tls"></a>
+**3. Trust the cluster's certificate.** Omaprox always verifies the Proxmox
+certificate: the token goes out with the first request, so an unverified
+connection would hand it to whoever answers at that address. A stock Proxmox
+signs its certificate with the cluster's own CA, so copy that next to the
+token once:
+
+```bash
+scp root@pve01.lan:/etc/pve/pve-root-ca.pem ~/.config/omaprox/
+```
+
+It is picked up from there by itself, and it keeps working when Proxmox
+renews the node's certificate. Until it is there the panel shows this command
+with your host filled in, and Enter copies it. Without SSH to the node, run
+`cat /etc/pve/pve-root-ca.pem` in the node's *Shell* in the web UI and save
+the output to that path.
+
+A node behind a certificate from a public CA (ACME, or a reverse proxy)
+needs nothing: the system's trusted CAs cover it. One signed by your own CA:
+point `caCert` at its PEM file.
 
 ## Use the panel
 
@@ -145,6 +163,11 @@ username, password and domain (blank for a local account), verifies them,
 and saves the password to your login keyring. Later connections go straight
 to the desktop. A saved password the server rejects is deleted and asked
 for again.
+
+The first connection also stores the machine's RDP certificate, the way SSH
+stores a host key. If a later connection presents a different one, nothing is
+sent: the helper says so and shows the one file to delete if the change was
+expected, such as after reinstalling Windows.
 
 Every question is prefilled with the current answer and takes Enter for
 "keep it", the address included — an address the panel resolved is still a
@@ -220,8 +243,7 @@ Everything else lives in the widget's entry in
 | `host` | — | any node in the cluster; scheme and port are filled in |
 | `credentialsPath` | `~/.config/omaprox/token` | where the token file lives |
 | `refreshIntervalSec` | 10 | how often the overview refreshes |
-| `verifyTls` | `Off` | Proxmox self-signs, so verification starts off |
-| `caCert` | — | PEM for your CA; setting it verifies regardless of `verifyTls` |
+| `caCert` | `pve-root-ca.pem` beside the token, if present | PEM for the CA that signed the Proxmox certificate; without one, the system's CAs. The certificate is always verified |
 | `nodeSshUser` | `root` | user for the container console, which lands on the node |
 | `guestSshUser` | `root` | user for the Linux VM console, which lands on the guest |
 | `rdpUser` | — | Windows username, so FreeRDP asks only for the password. No password setting exists by design |
@@ -267,7 +289,8 @@ whatever was previously remembered:
 - **The panel says the token is missing.** `credentialsPath` must point at a
   file with `host = …` and `user@realm!tokenid=…` lines.
 - **Every row shows an error.** Check the token's role and *Propagate* on
-  *Permissions → Permissions*, the `host` address, and the TLS setting.
+  *Permissions → Permissions*, the `host` address, and that the certificate
+  is trusted ([step 3](#tls)).
 - **The widget does not appear in the bar.** Confirm it is enabled with
   `omarchy plugin list`, and inspect the shell log for QML errors.
 - **The debug hatch is `omarchy-shell io.github.andressm415.omaprox diagnose`**,
