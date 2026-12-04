@@ -178,6 +178,10 @@ accepted there from then on. A different one later is refused before anything
 is sent; the helper shows both fingerprints and asks again, defaulting to no.
 A saved password is only ever used with a pinned certificate.
 
+FreeRDP runs with a home of Omaprox's own (`~/.config/omaprox/freerdp`), so
+nothing in your usual FreeRDP setup can vouch for a machine in place of its
+pin. A server that hands out RDP licences gives that home a new one, once.
+
 Every question is prefilled with the current answer and takes Enter for
 "keep it", the address included — an address the panel resolved is still a
 guess, and a VM with a docker bridge routinely reports the wrong one. If
@@ -271,10 +275,19 @@ Everything else lives in the widget's entry in
 Placeholders for the three command templates: `{vmid}` `{name}` `{node}`
 `{host}` `{address}` `{nodeUser}` `{guestUser}` `{rdpUser}`.
 
-Each placeholder is handed to the shell as data, never pasted into the
-command as text: whatever a guest's name or address contains, it arrives as
-one argument and is never run. Write placeholders bare (`ssh {guestUser}@{address}`)
-or inside double quotes; inside single quotes they are not filled in.
+Each placeholder is filled in quoted for where it sits, so bare
+(`ssh {guestUser}@{address}`), inside double quotes and inside single quotes
+(`ssh root@{node} 'pct enter {vmid}'`) all work, and an empty value stays an
+empty argument. The values that come from the cluster — `{vmid}`, `{name}`,
+`{node}`, `{address}`, `{host}` — must be plain ids, names and addresses
+(letters, digits, `.` `_` `-`, plus `:` `[` `]` in an address), or the console
+is not opened. That is what keeps them inert even when a template passes one
+to `ssh` as part of a remote command, which the remote shell reads again.
+Values from your own settings are used as written.
+
+The terminal is started through `uwsm-app`, which hands the command to
+systemd, and systemd substitutes `${VAR}` itself before the shell sees it.
+Write `$VAR` in a template rather than `${VAR}`.
 
 **Node names that do not resolve** — common when you reach Proxmox by IP and
 have no local DNS — break the default container console, because `{node}` is

@@ -65,11 +65,14 @@ LABEL=${2:-${1:-}}
 shift 2 2>/dev/null || true
 EXTRA_ARGS=("$@")
 
-# The label is the guest's name as the cluster reported it, and it is printed
-# into a terminal below, which acts on control characters: ESC starts an escape
-# sequence, and OSC 52 alone replaces the clipboard. None survive. (The panel
-# strips them too, in Model.cleanText; this holds for any other caller.)
-LABEL=${LABEL//[[:cntrl:]]/}
+# The label is the guest's name as the cluster reported it. It is printed into
+# a terminal, which acts on control characters (ESC starts an escape sequence,
+# and OSC 52 alone replaces the clipboard), and it rides along when this script
+# relaunches itself through uwsm-app, which hands its arguments to systemd and
+# so substitutes ${VAR} and $$ in them. A name is letters, digits and . _ - (an
+# address label adds : [ ]); nothing else survives. The panel checks names too
+# (Api.consoleValueError); this holds for any other caller.
+LABEL=${LABEL//[^A-Za-z0-9._:\[\]-]/}
 
 if [[ -z $ADDRESS && -z $VMID ]]; then
   echo "usage: omaprox-rdp [--vmid N] <address> <label> [xfreerdp args...]" >&2
@@ -359,15 +362,16 @@ FINGERPRINT_RE='remote host is ([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}'
 # fingerprint. The placeholder credentials it insists on never leave, because
 # nothing after the handshake happens; setsid takes the controlling terminal
 # away and FREERDP_ASKPASS is unset, so nothing can ask for a real password
-# either. 2 = cannot reach the host, 1 = no certificate came back.
+# either. 2 = cannot reach the host, 1 = no certificate came back, 4 = the
+# FreeRDP home could not be prepared.
 probe_fingerprint() {
   reachable || return 2
   local log fp
   log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
   local -a certopts trustenv
   mapfile -t certopts < <(cert_args "")
-  mapfile -t trustenv < <(freerdp_env) || { rm -f "$log"; return 1; }
-  ((${#trustenv[@]})) || { rm -f "$log"; return 1; }
+  mapfile -t trustenv < <(freerdp_env)
+  ((${#trustenv[@]})) || { rm -f "$log"; return 4; }
   setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
     /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
     /auth-pkg-list:none,ntlm +auth-only </dev/null >"$log" 2>&1
@@ -409,7 +413,8 @@ confirm_fingerprint() {
 
 # Start the real session and watch it just long enough to tell whether the login
 # was accepted. 0 = connected, 1 = refused, 2 = could not reach the host,
-# 3 = the machine's certificate is not the one trusted on first use.
+# 3 = the machine's certificate is not the pinned one, 4 = Omaprox's FreeRDP
+# home could not be prepared (see freerdp_env), so nothing was started.
 #
 # There is deliberately no separate +auth-only probe. Authenticating, dropping
 # the connection and immediately reconnecting makes Windows spend a minute or
@@ -442,7 +447,7 @@ launch_watched() {
   pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
   local -a trustenv
   mapfile -t trustenv < <(freerdp_env)
-  if ((${#trustenv[@]} == 0)); then rm -f "$log" "$args_file" "$pidfile"; return 2; fi
+  if ((${#trustenv[@]} == 0)); then rm -f "$log" "$args_file" "$pidfile"; return 4; fi
   setsid env "${trustenv[@]}" bash -c 'echo $$ >"$3"; exec 0<"$1"; rm -f "$1"; exec xfreerdp3 /args-from:stdin >"$2" 2>&1' \
     _ "$args_file" "$log" "$pidfile" &
 
@@ -571,7 +576,7 @@ if [[ ! -t 0 ]]; then
       launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN" "$PIN"
       case $? in
         0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # connected, migrate any legacy entry
-        2|3) ;;               # host down or certificate changed — the terminal says which; the password is not the problem
+        2|3|4) ;;             # host down, certificate changed or no FreeRDP home — the terminal says which; the password is not the problem
         *) forget ;;          # refused — stop trying them and ask again
       esac
     fi
@@ -625,6 +630,18 @@ unreachable() {
   exit 1
 }
 
+# Omaprox's FreeRDP home is where every connection's trust is set up; without
+# it nothing is started, and it is not the host's fault.
+home_unusable() {
+  echo "failed"
+  echo
+  echo "  Could not prepare $FREERDP_HOME, Omaprox's own FreeRDP home."
+  echo "  Check that ${XDG_CONFIG_HOME:-$HOME/.config}/omaprox is writable. Nothing was sent."
+  echo
+  read -rp "  press enter to close "
+  exit 1
+}
+
 not_trusted() {
   echo
   echo "  Not trusted. Nothing was sent to $ADDRESS."
@@ -647,6 +664,7 @@ for attempt in 1 2 3; do
     case $? in
       0) echo "done" ;;
       2) unreachable; continue ;;
+      4) home_unusable ;;
       *)
         echo "none"
         echo
@@ -676,6 +694,9 @@ for attempt in 1 2 3; do
       ;;
     2)
       unreachable
+      ;;
+    4)
+      home_unusable
       ;;
     3)
       echo "certificate changed"

@@ -31,9 +31,17 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   not match: the system CA file and folder, FreeRDP's own CA folder, and its
   certificate store.
 - **Console values never become shell code** (review of 0.3.5). Defaults run
-  as argv through `"$@"`; templates get positional parameters
-  (`Api.renderCommand` → `{script, args}`, with `IFS=; set -f;`). 0.3.5's
-  quoting broke when a template put a placeholder inside its own quotes.
+  as argv through `"$@"`. Templates quote each value for where it sits —
+  bare, in double quotes, in single quotes (`Api.renderCommand`) — so every
+  template that worked before still does; 0.3.5 quoted bare-style everywhere,
+  which broke inside the template's own quotes. The cluster's values must be
+  plain ids, names and addresses first (`Api.consoleValueError`), for every
+  launch, which also covers an ssh remote command re-read by the remote shell.
+- **`uwsm-app` is not argv-transparent** (measured): it starts the terminal
+  through systemd, which substitutes `${VAR}` anywhere in an argument, turns
+  `$$` into `$`, and drops an argument that starts with `$(`. Plain names
+  carry none of these; Omaprox's own constant scripts use only `$?`, `$__rc`
+  and `"$@"`, which pass through.
 - **Cluster strings lose control characters where they enter**
   (`Model.cleanText`), and the helpers strip them again before printing a
   name: a terminal acts on them, and Ghostty's default `clipboard-write =

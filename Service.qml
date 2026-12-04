@@ -98,7 +98,8 @@ Item {
   property double lastRefreshMs: 0
   property string lastError: ""
   // Guests and nodes past the per-response cap (Model.MAX_GUESTS, MAX_NODES).
-  property int leftOut: 0
+  property int guestsLeftOut: 0
+  property int nodesLeftOut: 0
   // The last request failed because the server's certificate did not verify
   // (curl exit 60) or the CA file could not be used (77). The panel trades the
   // guest list for the steps that fix it, since nothing else will load until
@@ -239,7 +240,8 @@ Item {
       alarmMemo: alarmMemo,
       showTemplates: showTemplates,
       filter: "",
-      leftOut: leftOut,
+      guestsLeftOut: guestsLeftOut,
+      nodesLeftOut: nodesLeftOut,
       emptyMessage: configured ? "No guests on this cluster" : ""
     }
   }
@@ -489,6 +491,8 @@ Item {
     root.agentAddresses = ({})
     root._configQueue = []
     root.alarmMemo = ({})
+    root.guestsLeftOut = 0
+    root.nodesLeftOut = 0
   }
 
   function refresh() {
@@ -499,7 +503,8 @@ Item {
     clusterReq.send(Api.clusterResourcesUrl(host), handle("cluster", function(data) {
       var split = Model.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
-      root.leftOut = split.leftOut
+      root.guestsLeftOut = split.guestsLeftOut
+      root.nodesLeftOut = split.nodesLeftOut
       root.guests = split.guests
       // Recompute who is alarming against fresh figures, honouring the clear
       // band for guests flagged last round. Done here rather than during row
@@ -676,6 +681,8 @@ Item {
     // node the API host is the same machine and is known to resolve, which a
     // name like `pve` frequently does not.
     var target = nodes.length > 1 ? node.name : Api.hostAuthority(host)
+    var problem = Api.consoleValueError({ node: node.name, host: Api.hostAuthority(host) })
+    if (problem !== "") { flashStatus(problem); return }
     runInTerminal('"$@"', [helperPath("omaprox-ssh"), nodeSshUser, target],
       node.name + "  ·  node")
     flashStatus("Console: " + node.name)
@@ -707,11 +714,18 @@ Item {
     // tellable apart at a glance and in the window switcher.
     var title = guest.name + "  ·  " + (guest.type === "lxc" ? "LXC " : "VM ") + guest.vmid
 
+    // Every value the cluster supplied is checked before anything launches,
+    // template or not: the terminal is started through uwsm-app, which hands
+    // its arguments to systemd, and systemd substitutes ${VAR} and $$ in them
+    // whatever their shell quoting. A plain name, id or address has neither.
+    var problem = Api.consoleValueError(values)
+    if (problem !== "") { flashStatus(problem); return }
+
     if (guest.type === "lxc") {
       var lxcTemplate = String(setting("lxcConsoleCommand", "") || "").trim()
       var lxcCommand
       if (lxcTemplate !== "") {
-        lxcCommand = Api.renderCommand(lxcTemplate, values)
+        lxcCommand = { script: Api.renderCommand(lxcTemplate, values).script, args: [] }
       } else {
         // `pct enter` has to run on the node the container is on, so a cluster
         // must address the node by name and needs those names to resolve. A
@@ -766,15 +780,14 @@ Item {
       // A hand-written rdpCommand runs in a terminal, because whatever it does
       // about credentials it will need somewhere to ask — that was the bug that
       // made a detached xfreerdp look like a button that did nothing.
-      var rdpCommand = Api.renderCommand(rdpTemplate, values)
-      runInTerminal(rdpCommand.script, rdpCommand.args, title)
+      runInTerminal(Api.renderCommand(rdpTemplate, values).script, [], title)
       flashStatus("RDP: " + address)
       return
     }
 
     var vmTemplate = String(setting("vmConsoleCommand", "") || "").trim()
     var vmCommand = vmTemplate !== ""
-      ? Api.renderCommand(vmTemplate, values)
+      ? { script: Api.renderCommand(vmTemplate, values).script, args: [] }
       // This one runs in a terminal already (unlike the RDP path above), so
       // there is no no-tty relaunch to arrange — an unresolved address is
       // simply asked for inline, the same terminal the console itself opens
@@ -839,11 +852,10 @@ Item {
   // with the session, and on failure the error stays on screen instead of
   // flashing past.
   //
-  // Values never become part of the script. `script` is a constant ('"$@"',
-  // which runs the argv as given) or a rendered template whose placeholders are
-  // positional parameters (Api.renderCommand); `args` carries the values as
-  // bash's positional parameters, which it expands without re-reading them as
-  // code. "omaprox" is $0.
+  // `script` is either the constant '"$@"', which runs `args` as an argv
+  // without parsing any of it, or a rendered template (Api.renderCommand),
+  // whose values are quoted for where they sit and checked to be plain names
+  // first. "omaprox" is $0.
   function runInTerminal(script, args, title) {
     var held = String(script)
       + '; __rc=$?; if [ $__rc -ne 0 ]; then printf "\\n[exited %s] press enter to close" "$__rc"; read -r _; fi'

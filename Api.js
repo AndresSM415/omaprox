@@ -427,13 +427,22 @@ function parseResponse(text) {
 
 // ---------------------------------------------------------------- guest config
 
+// The same control and bidi characters Model.cleanText strips: a config's
+// strings are the cluster's too, and they are shown in the guest view.
+var CONFIG_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/** @param {unknown} value @returns {string} */
+function plainText(value) {
+  return String(value === undefined || value === null ? "" : value).replace(CONFIG_CONTROL_CHARS, "");
+}
+
 // Everything the panel wants out of a guest's config, normalized across the
 // two guest types. Proxmox reports the same idea under different keys for LXC
 // and QEMU, and the panel should not have to know which it is looking at.
 /** @param {string} vtype @param {Record<string, any>|null} raw @returns {GuestConfig} */
 function readConfig(vtype, raw) {
   var config = raw || {};
-  var ostype = String(config.ostype || "");
+  var ostype = plainText(config.ostype);
   var out = {
     ostype: ostype,
     // QEMU ostypes for Windows are all w-prefixed: wxp, w2k, w2k3, w2k8,
@@ -446,10 +455,10 @@ function readConfig(vtype, raw) {
     sockets: Number(config.sockets) || 1,
     memoryMb: Number(config.memory) || 0,
     unprivileged: String(config.unprivileged || "0") === "1",
-    features: String(config.features || ""),
+    features: plainText(config.features),
     agent:
       vtype === "qemu" && /(^|,)(1|enabled=1)/.test(String(config.agent || "")),
-    description: String(config.description || ""),
+    description: plainText(config.description),
     address: "",
   };
 
@@ -584,40 +593,86 @@ var DEFAULT_RDP_CONSOLE =
 var DEFAULT_RDP_CONSOLE_USER =
   "xfreerdp3 /v:{address} /u:{rdpUser} /dynamic-resolution +clipboard";
 
-// A template becomes a script and the values it names, kept apart. Each
-// placeholder turns into a positional parameter (${1}, ${2}, …) and its value
-// travels as that argument: Service.runInTerminal runs
-// `bash -c <script> omaprox <args…>`. bash expands a parameter only after it
-// has parsed the script, so a value is never read as code — not a guest named
-// `; rm -rf ~`, not one carrying quotes meant to close the template's own,
-// wherever the template puts the placeholder. `IFS=` and `set -f` make an
-// unquoted expansion exactly one literal word: no splitting on spaces, no
-// globbing. Inside the template's own double quotes it is one word anyway;
-// inside single quotes it stays the text ${1}, which runs nothing (and does
-// not work either, which the README says). Anything that is not a known
-// placeholder is left alone so the rest of the command keeps working.
-//
-// `{host}` exists because `{node}` is a Proxmox node *name*, and a node name
-// is only a hostname if something on the network resolves it. Plenty of
-// single-node setups reach Proxmox by address and have no DNS entry for
-// `pve` at all, which makes the default container console fail with a name
-// lookup error rather than anything that points at the cause.
-/** @param {string} template @param {Record<string, unknown>} values @returns {{script: string, args: string[]}} */
+// What a value from the cluster may contain before any console is opened
+// with it: what Proxmox itself allows in ids, names and addresses. A launch
+// passes through more than one interpreter — bash for a template, and
+// uwsm-app, which starts the terminal through systemd and substitutes ${VAR}
+// and $$ in its arguments whatever their shell quoting (measured) — and none
+// of these characters means anything to either. Values from your own
+// settings (the users) are not checked; they are quoted like everything else.
+/** @param {Record<string, unknown>} values @returns {string} */
+function consoleValueError(values) {
+  /** @type {Record<string, RegExp>} */
+  var rules = {
+    vmid: /^\d+$/,
+    name: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+    node: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+  };
+  for (var key in values) {
+    if (!Object.prototype.hasOwnProperty.call(values, key)) continue;
+    var value = values[key] === undefined || values[key] === null ? "" : String(values[key]);
+    if (Object.prototype.hasOwnProperty.call(rules, key)) {
+      if (!rules[key].test(value)) return "Not opening a console: the " + key + " has characters a command cannot carry safely";
+    } else if (key === "address" || key === "host") {
+      if (value !== "" && !validAddress(value)) return "Not opening a console: the " + key + " is not a hostname or IP address";
+    }
+  }
+  return "";
+}
+
+// A template becomes one command string, with each placeholder replaced by
+// its value quoted for where it sits in the template:
+//   bare        ssh {guestUser}@{address}     'root'@'10.0.0.5'
+//   in "…"      ssh "{guestUser}@{address}"   escaped for double quotes
+//   in '…'      ssh host 'pct enter {vmid}'   escaped for single quotes
+// so every template that worked before still does, an empty value stays an
+// empty argument (''), and nothing else about the template changes: no
+// positional parameters, no IFS, its own globbing and $1 as they were. A value
+// is never read as code in any of the three. The cluster's values are also
+// held to consoleValueError first, which is what keeps them inert when a
+// template hands one on to something that parses it again (an ssh remote
+// command is re-read by the remote shell), or nests it somewhere this does not
+// track, such as $( ) inside double quotes.
+/** @param {string} template @param {Record<string, unknown>} values @returns {{script: string, error: string}} */
 function renderCommand(template, values) {
-  /** @type {string[]} */
-  var args = [];
-  /** @type {Record<string, number>} */
-  var slots = {};
-  var body = String(template || "").replace(
-    /\{(vmid|name|node|host|address|nodeUser|guestUser|rdpUser)\}/g,
-    function (match, key) {
-      if (!Object.prototype.hasOwnProperty.call(slots, key)) {
-        var value = values[key];
-        args.push(value === undefined || value === null ? "" : String(value));
-        slots[key] = args.length;
-      }
-      return "${" + slots[key] + "}";
-    },
-  );
-  return { script: "IFS=; set -f; " + body, args: args };
+  var problem = consoleValueError(values);
+  if (problem !== "") return { script: "", error: problem };
+  var text = String(template || "");
+  var placeholder = /^\{(vmid|name|node|host|address|nodeUser|guestUser|rdpUser)\}/;
+  var out = "";
+  var state = "plain";
+  var i = 0;
+  while (i < text.length) {
+    var found = placeholder.exec(text.slice(i));
+    if (found) {
+      var raw = values[found[1]];
+      var value = raw === undefined || raw === null ? "" : String(raw);
+      if (state === "single") out += value.replace(/'/g, "'\\''");
+      else if (state === "double") out += value.replace(/[\\"$`]/g, "\\$&");
+      else out += shellQuote(value);
+      i += found[0].length;
+      continue;
+    }
+    var c = text.charAt(i);
+    // A backslash outside single quotes escapes the next character, so an
+    // escaped quote does not open or close anything.
+    if (c === "\\" && state !== "single" && i + 1 < text.length) {
+      out += c + text.charAt(i + 1);
+      i += 2;
+      continue;
+    }
+    if (state === "plain" && c === "'") state = "single";
+    else if (state === "plain" && c === '"') state = "double";
+    else if (state === "single" && c === "'") state = "plain";
+    else if (state === "double" && c === '"') state = "plain";
+    out += c;
+    i++;
+  }
+  return { script: out, error: "" };
+}
+
+// Single-quote for POSIX shells, closing and reopening around embedded quotes.
+/** @param {unknown} value @returns {string} */
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }

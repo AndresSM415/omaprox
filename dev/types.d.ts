@@ -95,8 +95,9 @@ interface ModelState {
   showTemplates?: boolean
   filter?: string
   emptyMessage?: string
-  /** Guests and nodes past the per-response cap. */
-  leftOut?: number
+  /** Guests and nodes past the per-response caps. */
+  guestsLeftOut?: number
+  nodesLeftOut?: number
 }
 
 /** One meter on a node row. */

@@ -141,10 +141,12 @@ test("address store: vmid = address lines, comments and junk ignored", () => {
   assert.deepEqual(plain(Api.parseAddressStore("# x\n101 = 10.0.0.5\nnot a line\n102=host.lan\n")), { 101: "10.0.0.5", 102: "host.lan" });
 });
 
-test("command templates: placeholders become positional parameters, values travel apart", () => {
-  const out = Api.renderCommand("ssh {guestUser}@{address} {nope} {name} {address}",
-    { guestUser: "root", address: "10.0.0.5", name: "; rm -rf ~" });
-  assert.equal(out.script, "IFS=; set -f; ssh ${1}@${2} {nope} ${3} ${2}");
-  assert.deepEqual(plain(out.args), ["root", "10.0.0.5", "; rm -rf ~"]);
-  assert.deepEqual(plain(Api.renderCommand("x {vmid} {rdpUser}", { vmid: 7 }).args), ["7", ""]);
+test("command templates: each value quoted for where it sits, unknown placeholders kept", () => {
+  const out = Api.renderCommand("ssh {guestUser}@{address} {nope} \"{name}\" 'pct enter {vmid}'",
+    { guestUser: "ro'ot", address: "10.0.0.5", name: "win11", vmid: 101 });
+  assert.equal(out.error, "");
+  assert.equal(out.script, "ssh 'ro'\\''ot'@'10.0.0.5' {nope} \"win11\" 'pct enter 101'");
+  assert.equal(Api.renderCommand("x {rdpUser}", {}).script, "x ''");
+  assert.notEqual(Api.renderCommand("x {name}", { name: "; rm -rf ~" }).error, "");
+  assert.equal(Api.shellQuote("it's"), "'it'\\''s'");
 });

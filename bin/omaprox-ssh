@@ -41,11 +41,12 @@ while [[ ${1:-} == --* ]]; do
   esac
 done
 
-# The guess is the guest's name as the cluster reported it, and it is printed
-# into this terminal, which acts on control characters: ESC starts an escape
-# sequence, and OSC 52 alone replaces the clipboard. None survive. (The panel
-# strips them too, in Model.cleanText; this holds for any other caller.)
-GUESS=${GUESS//[[:cntrl:]]/}
+# The guess is the guest's name as the cluster reported it, printed into this
+# terminal, which acts on control characters (ESC starts an escape sequence,
+# and OSC 52 alone replaces the clipboard). A name is letters, digits and
+# . _ -; nothing else survives. The panel checks names too
+# (Api.consoleValueError); this holds for any other caller.
+GUESS=${GUESS//[^A-Za-z0-9._-]/}
 
 # A vmid is a Proxmox integer, and it is matched against the contents of the
 # stores below. A key carrying metacharacters is a key that can be read as

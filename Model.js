@@ -231,7 +231,7 @@ function nodeHealth(node, thresholds, prevAlarming) {
 // clipboard) and the Unicode bidirectional controls that make text display as
 // something it is not. Stripped from every string the cluster reports, here,
 // where it enters.
-var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g
 
 /** @param {unknown} value @returns {string} */
 function cleanText(value) {
@@ -251,7 +251,7 @@ function guestKey(guest) {
 
 // /cluster/resources answers with nodes and guests in one array. Splitting it
 // here means the panel never sees a raw Proxmox record.
-/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], leftOut: number}} */
+/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], guestsLeftOut: number, nodesLeftOut: number}} */
 function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
   var guests = []
@@ -312,7 +312,8 @@ function splitResources(raw, options) {
   return {
     nodes: nodes.slice(0, MAX_NODES),
     guests: guests.slice(0, MAX_GUESTS),
-    leftOut: Math.max(0, guests.length - MAX_GUESTS) + Math.max(0, nodes.length - MAX_NODES)
+    guestsLeftOut: Math.max(0, guests.length - MAX_GUESTS),
+    nodesLeftOut: Math.max(0, nodes.length - MAX_NODES)
   }
 }
 
@@ -504,12 +505,17 @@ function buildOverview(state) {
   groups.push({ title: "CONTAINERS  ·  " + containers.length, rows: containers })
   groups.push({ title: "VIRTUAL MACHINES  ·  " + machines.length, rows: machines })
 
-  if (state.leftOut && state.leftOut > 0) {
+  // Says which cap was hit, and that the counts above leave the rest out.
+  var leftOut = []
+  if (state.guestsLeftOut && state.guestsLeftOut > 0)
+    leftOut.push(state.guestsLeftOut + " guests past the first " + MAX_GUESTS)
+  if (state.nodesLeftOut && state.nodesLeftOut > 0)
+    leftOut.push(state.nodesLeftOut + " nodes past the first " + MAX_NODES)
+  if (leftOut.length > 0) {
     groups.push({
       title: "",
       rows: [{ kind: "note", key: "left-out", selectable: false,
-        name: "Only the first " + MAX_GUESTS + " guests and " + MAX_NODES + " nodes are listed; "
-          + state.leftOut + " more are not shown." }]
+        name: "Not listed, and not in the counts above: " + leftOut.join(" and ") + "." }]
     })
   }
 
@@ -782,7 +788,7 @@ function buildNodeView(state) {
   var cpuinfo = detailed.cpuinfo || {}
   if (cpuinfo.model) {
     facts.push({ kind: "kv", key: "node/" + node.name + "/cpumodel", title: "CPU",
-      value: String(cpuinfo.model).replace(/\s+/g, " ").trim(), tone: "dim", selectable: true })
+      value: cleanText(cpuinfo.model).replace(/\s+/g, " ").trim(), tone: "dim", selectable: true })
   }
   if (node.maxcpu > 0) {
     facts.push({ kind: "kv", key: "node/" + node.name + "/cpus", title: "Cores",
@@ -794,7 +800,7 @@ function buildNodeView(state) {
     // "pve-manager/9.2.5/20242970da7fbcef" — the trailing build hash is three
     // times the width of the part anyone reads.
     facts.push({ kind: "kv", key: "node/" + node.name + "/pve", title: "Proxmox",
-      value: String(detailed.pveversion).replace(/^pve-manager\//, "").split("/")[0],
+      value: cleanText(detailed.pveversion).replace(/^pve-manager\//, "").split("/")[0],
       tone: "dim", selectable: true })
   }
   // The running kernel release, not the full uname banner, which is three
@@ -802,7 +808,7 @@ function buildNodeView(state) {
   var kernel = detailed["current-kernel"] || {}
   if (kernel.release) {
     facts.push({ kind: "kv", key: "node/" + node.name + "/kernel", title: "Kernel",
-      value: String(kernel.release), tone: "dim", selectable: true })
+      value: cleanText(kernel.release), tone: "dim", selectable: true })
   }
   groups.push({ title: "NODE", rows: facts })
 
