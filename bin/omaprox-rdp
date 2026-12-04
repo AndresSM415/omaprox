@@ -65,6 +65,12 @@ LABEL=${2:-${1:-}}
 shift 2 2>/dev/null || true
 EXTRA_ARGS=("$@")
 
+# The label is the guest's name as the cluster reported it, and it is printed
+# into a terminal below, which acts on control characters: ESC starts an escape
+# sequence, and OSC 52 alone replaces the clipboard. None survive. (The panel
+# strips them too, in Model.cleanText; this holds for any other caller.)
+LABEL=${LABEL//[[:cntrl:]]/}
+
 if [[ -z $ADDRESS && -z $VMID ]]; then
   echo "usage: omaprox-rdp [--vmid N] <address> <label> [xfreerdp args...]" >&2
   exit 2

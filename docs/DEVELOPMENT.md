@@ -34,6 +34,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   as argv through `"$@"`; templates get positional parameters
   (`Api.renderCommand` → `{script, args}`, with `IFS=; set -f;`). 0.3.5's
   quoting broke when a template put a placeholder inside its own quotes.
+- **Cluster strings lose control characters where they enter**
+  (`Model.cleanText`), and the helpers strip them again before printing a
+  name: a terminal acts on them, and Ghostty's default `clipboard-write =
+  allow` lets OSC 52 replace the clipboard. Bidi controls go too.
+- **One response lists at most 2000 guests and 200 nodes** (`Model.MAX_GUESTS`,
+  `MAX_NODES`); the overview says how many were left out.
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 

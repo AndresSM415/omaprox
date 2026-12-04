@@ -225,6 +225,25 @@ function nodeHealth(node, thresholds, prevAlarming) {
 
 // ---------------------------------------------------------------- normalizing
 
+// Characters that are never part of a name and can make one do something: C0
+// and C1 controls (ESC starts a terminal escape sequence, and the console
+// helpers print guest names into a terminal, where OSC 52 alone replaces the
+// clipboard) and the Unicode bidirectional controls that make text display as
+// something it is not. Stripped from every string the cluster reports, here,
+// where it enters.
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/** @param {unknown} value @returns {string} */
+function cleanText(value) {
+  return String(value === undefined || value === null ? "" : value).replace(CONTROL_CHARS, "")
+}
+
+// Far beyond any cluster this panel is useful for. A response is capped at
+// 8 MB, which still leaves room for tens of thousands of entries, and each one
+// would become a row on every poll and a config request of its own.
+var MAX_GUESTS = 2000
+var MAX_NODES = 200
+
 /** @param {{node?: string, type?: string, vmid?: number|string}} guest @returns {string} */
 function guestKey(guest) {
   return String(guest.node || "") + "/" + String(guest.type || "") + "/" + String(guest.vmid || "")
@@ -232,7 +251,7 @@ function guestKey(guest) {
 
 // /cluster/resources answers with nodes and guests in one array. Splitting it
 // here means the panel never sees a raw Proxmox record.
-/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[]}} */
+/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], leftOut: number}} */
 function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
   var guests = []
@@ -245,8 +264,8 @@ function splitResources(raw, options) {
     if (type === "node") {
       nodes.push({
         kind: "node",
-        name: String(item.node || ""),
-        status: String(item.status || ""),
+        name: cleanText(item.node),
+        status: cleanText(item.status),
         cpu: Number(item.cpu) || 0,
         maxcpu: Number(item.maxcpu) || 0,
         mem: Number(item.mem) || 0,
@@ -265,12 +284,12 @@ function splitResources(raw, options) {
 
     guests.push({
       vmid: Number(item.vmid) || 0,
-      name: String(item.name || ("vm " + item.vmid)),
-      node: String(item.node || ""),
+      name: cleanText(item.name || ("vm " + item.vmid)),
+      node: cleanText(item.node),
       type: type,
-      status: String(item.status || ""),
-      lock: String(item.lock || ""),
-      hastate: String(item.hastate || ""),
+      status: cleanText(item.status),
+      lock: cleanText(item.lock),
+      hastate: cleanText(item.hastate),
       template: Number(item.template) === 1,
       cpu: Number(item.cpu) || 0,
       maxcpu: Number(item.maxcpu) || 0,
@@ -288,7 +307,13 @@ function splitResources(raw, options) {
   // vmid order, which is the order they are in the Proxmox UI and the order
   // people remember their own guests in.
   guests.sort(function(a, b) { return a.vmid - b.vmid })
-  return { nodes: nodes, guests: guests }
+  // Sorted first, so the cut keeps the lowest vmids rather than whatever order
+  // the response happened to use.
+  return {
+    nodes: nodes.slice(0, MAX_NODES),
+    guests: guests.slice(0, MAX_GUESTS),
+    leftOut: Math.max(0, guests.length - MAX_GUESTS) + Math.max(0, nodes.length - MAX_NODES)
+  }
 }
 
 // ---------------------------------------------------------------- guest rows
@@ -478,6 +503,15 @@ function buildOverview(state) {
   groups.push({ title: "NODES", rows: nodeRows })
   groups.push({ title: "CONTAINERS  ·  " + containers.length, rows: containers })
   groups.push({ title: "VIRTUAL MACHINES  ·  " + machines.length, rows: machines })
+
+  if (state.leftOut && state.leftOut > 0) {
+    groups.push({
+      title: "",
+      rows: [{ kind: "note", key: "left-out", selectable: false,
+        name: "Only the first " + MAX_GUESTS + " guests and " + MAX_NODES + " nodes are listed; "
+          + state.leftOut + " more are not shown." }]
+    })
+  }
 
   if (state.guests.length === 0 && state.nodes.length === 0) {
     groups.push({

@@ -97,6 +97,8 @@ Item {
   property bool statusRefreshing: false
   property double lastRefreshMs: 0
   property string lastError: ""
+  // Guests and nodes past the per-response cap (Model.MAX_GUESTS, MAX_NODES).
+  property int leftOut: 0
   // The last request failed because the server's certificate did not verify
   // (curl exit 60) or the CA file could not be used (77). The panel trades the
   // guest list for the steps that fix it, since nothing else will load until
@@ -237,6 +239,7 @@ Item {
       alarmMemo: alarmMemo,
       showTemplates: showTemplates,
       filter: "",
+      leftOut: leftOut,
       emptyMessage: configured ? "No guests on this cluster" : ""
     }
   }
@@ -496,6 +499,7 @@ Item {
     clusterReq.send(Api.clusterResourcesUrl(host), handle("cluster", function(data) {
       var split = Model.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
+      root.leftOut = split.leftOut
       root.guests = split.guests
       // Recompute who is alarming against fresh figures, honouring the clear
       // band for guests flagged last round. Done here rather than during row

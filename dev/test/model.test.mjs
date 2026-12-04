@@ -143,3 +143,27 @@ test("summary line: zero counts are left out", () => {
   assert.equal(Model.clusterSummary([]), "No guests");
   assert.equal(Model.runningCount([guest(), guest({ status: "stopped" })]), 1);
 });
+
+test("cluster strings lose control and bidi characters where they enter", () => {
+  const split = Model.splitResources([
+    { type: "qemu", vmid: 5, name: "evil\u001b]52;c;Zm9v\u0007name\u202egnp.exe", node: "pve\u001b[31m", status: "running\u0000" },
+    { type: "node", node: "pve\u009b2J", status: "online" },
+  ], {});
+  assert.equal(split.guests[0].name, "evil]52;c;Zm9vnamegnp.exe");
+  assert.equal(split.guests[0].node, "pve[31m");
+  assert.equal(split.guests[0].status, "running");
+  assert.equal(split.nodes[0].name, "pve2J");
+});
+
+test("one response lists at most 2000 guests, lowest vmids first, and says so", () => {
+  const raw = [];
+  for (let i = 2500; i > 0; i--) raw.push({ type: "lxc", vmid: i, name: "g" + i, node: "pve", status: "stopped" });
+  const split = Model.splitResources(raw, {});
+  assert.equal(split.guests.length, 2000);
+  assert.equal(split.guests[0].vmid, 1);
+  assert.equal(split.guests[1999].vmid, 2000);
+  assert.equal(split.leftOut, 500);
+  const rows = Model.buildRows(state({ guests: split.guests, leftOut: split.leftOut }));
+  assert.match(rows.find((r) => r.key === "left-out").name, /500 more/);
+  assert.equal(Model.splitResources([{ type: "lxc", vmid: 1 }], {}).leftOut, 0);
+});
