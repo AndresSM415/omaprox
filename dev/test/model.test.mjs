@@ -172,3 +172,41 @@ test("one response lists at most 2000 guests, lowest vmids first, and says which
   assert.equal(one.guestsLeftOut + one.nodesLeftOut, 0);
   assert.equal(Model.buildRows(state({ guests: one.guests })).find((r) => r.key === "left-out"), undefined);
 });
+
+test("the caps hold while a response is read: past the cut, records are never built", () => {
+  // Ascending vmids: once the first 4000 have been held and cut back to 2000,
+  // every later guest sorts after the last one kept and is skipped unbuilt.
+  let built = 0;
+  const kept = Model.lowest(2000, (a, b) => a.vmid - b.vmid);
+  for (let i = 1; i <= 50000; i++) kept.offer({ vmid: i }, () => { built++; return { vmid: i }; });
+  const result = kept.result();
+  assert.equal(built, 4000);
+  assert.equal(result.items.length, 2000);
+  assert.equal(result.leftOut, 48000);
+  assert.equal(result.items[1999].vmid, 2000);
+});
+
+test("the caps keep the lowest entries whatever order the response uses", () => {
+  // Descending is the worst case for the selection: every guest is lower than
+  // the last one kept, so each is built, but no more than 4000 are ever held.
+  const raw = [];
+  for (let i = 30000; i > 0; i--) raw.push({ type: "qemu", vmid: i, node: "pve", status: "running" });
+  for (let i = 0; i < 400; i++) raw.push({ type: "node", node: "n" + String(1000 - i), status: "online" });
+  // Shuffled with a fixed seed, so a failure reproduces.
+  let seed = 7;
+  for (let i = raw.length - 1; i > 0; i--) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    const j = seed % (i + 1);
+    [raw[i], raw[j]] = [raw[j], raw[i]];
+  }
+  const split = Model.splitResources(raw, {});
+  assert.deepEqual(plain(split.guests.map((g) => g.vmid)), Array.from({ length: 2000 }, (_, i) => i + 1));
+  assert.equal(split.guestsLeftOut, 28000);
+  assert.equal(split.nodes.length, 200);
+  // Names sort as text, so "n1000" comes first.
+  assert.equal(split.nodes[0].name, "n1000");
+  assert.equal(split.nodes[1].name, "n601");
+  assert.equal(split.nodes[199].name, "n799");
+  assert.equal(split.nodesLeftOut, 200);
+  assert.equal(Model.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
+});

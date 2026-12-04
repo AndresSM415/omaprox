@@ -249,22 +249,64 @@ function guestKey(guest) {
   return String(guest.node || "") + "/" + String(guest.type || "") + "/" + String(guest.vmid || "")
 }
 
+// The `max` lowest entries of a stream under `order`, without keeping the
+// stream. The caps above have to hold while a response is read, not after: an
+// 8 MiB response still carries tens of thousands of records, and building and
+// sorting every one of them on each poll is the cost the caps exist to
+// prevent. Entries are held until there are twice `max` of them, then sorted
+// and cut back to `max`, so no more than 2 * max are ever held. From the first
+// cut on, `probe` (a stand-in carrying only the sort key) is checked against
+// the last entry kept, and a record that could not make the cut is never built.
+/** @param {number} max @param {(a: any, b: any) => number} order @returns {{offer: (probe: any, build: () => any) => void, result: () => {items: any[], leftOut: number}}} */
+function lowest(max, order) {
+  /** @type {any[]} */
+  var kept = []
+  /** @type {any} */
+  var worst = null
+  var seen = 0
+
+  function trim() {
+    kept.sort(order)
+    if (kept.length > max) kept.length = max
+    worst = kept.length === max ? kept[max - 1] : null
+  }
+
+  return {
+    offer: function(probe, build) {
+      seen++
+      if (worst !== null && order(probe, worst) >= 0) return
+      kept.push(build())
+      if (kept.length >= 2 * max) trim()
+    },
+    result: function() {
+      trim()
+      return { items: kept, leftOut: seen - kept.length }
+    }
+  }
+}
+
 // /cluster/resources answers with nodes and guests in one array. Splitting it
 // here means the panel never sees a raw Proxmox record.
 /** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], guestsLeftOut: number, nodesLeftOut: number}} */
 function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
-  var guests = []
-  var nodes = []
+  // Name order for nodes. vmid order for guests, which is the order they are
+  // in the Proxmox UI and the order people remember their own guests in; it
+  // also decides which guests a cut keeps: the lowest vmids, rather than
+  // whatever order the response happened to use.
+  var nodes = lowest(MAX_NODES, function(a, b) { return a.name.localeCompare(b.name) })
+  var guests = lowest(MAX_GUESTS, function(a, b) { return a.vmid - b.vmid })
 
   for (var i = 0; i < list.length; i++) {
     var item = list[i]
+    if (item === null || typeof item !== "object") continue
     var type = String(item.type || "")
 
     if (type === "node") {
-      nodes.push({
+      var nodeName = cleanText(item.node)
+      nodes.offer({ name: nodeName }, function() { return {
         kind: "node",
-        name: cleanText(item.node),
+        name: nodeName,
         status: cleanText(item.status),
         cpu: Number(item.cpu) || 0,
         maxcpu: Number(item.maxcpu) || 0,
@@ -273,7 +315,7 @@ function splitResources(raw, options) {
         disk: Number(item.disk) || 0,
         maxdisk: Number(item.maxdisk) || 0,
         uptime: Number(item.uptime) || 0
-      })
+      } })
       continue
     }
 
@@ -282,8 +324,9 @@ function splitResources(raw, options) {
     // permanently dark LEDs that mean nothing is wrong.
     if (Number(item.template) === 1 && !options.showTemplates) continue
 
-    guests.push({
-      vmid: Number(item.vmid) || 0,
+    var vmid = Number(item.vmid) || 0
+    guests.offer({ vmid: vmid }, function() { return {
+      vmid: vmid,
       name: cleanText(item.name || ("vm " + item.vmid)),
       node: cleanText(item.node),
       type: type,
@@ -300,20 +343,16 @@ function splitResources(raw, options) {
       uptime: Number(item.uptime) || 0,
       netin: Number(item.netin) || 0,
       netout: Number(item.netout) || 0
-    })
+    } })
   }
 
-  nodes.sort(function(a, b) { return a.name.localeCompare(b.name) })
-  // vmid order, which is the order they are in the Proxmox UI and the order
-  // people remember their own guests in.
-  guests.sort(function(a, b) { return a.vmid - b.vmid })
-  // Sorted first, so the cut keeps the lowest vmids rather than whatever order
-  // the response happened to use.
+  var keptNodes = nodes.result()
+  var keptGuests = guests.result()
   return {
-    nodes: nodes.slice(0, MAX_NODES),
-    guests: guests.slice(0, MAX_GUESTS),
-    guestsLeftOut: Math.max(0, guests.length - MAX_GUESTS),
-    nodesLeftOut: Math.max(0, nodes.length - MAX_NODES)
+    nodes: keptNodes.items,
+    guests: keptGuests.items,
+    guestsLeftOut: keptGuests.leftOut,
+    nodesLeftOut: keptNodes.leftOut
   }
 }
 
