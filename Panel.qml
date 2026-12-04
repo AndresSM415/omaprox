@@ -495,13 +495,13 @@ Panel {
 
   function openConsole() {
     var guest = actionGuest
-    if (guest) { pve.openConsole(guest); close(); return }
+    if (guest) { if (pve.openConsole(guest)) close(); return }
     // A node row in the list, or the node whose detail view is open.
     var row = currentRow
     var node = pve.selectedNode
       || (row && row.kind === "node" ? pve.nodeByName(row.name) : null)
       || (row && row.vtype === "node" ? pve.nodeByName(row.node) : null)
-    if (node) { pve.openNodeConsole(node); close(); return }
+    if (node) { if (pve.openNodeConsole(node)) close(); return }
     pve.flashStatus("Nothing selected")
   }
 
@@ -913,7 +913,12 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        text: {
+        // Hints are separated by three spaces. Inside a hint, the space between
+        // the key and what it does becomes a non-breaking one, so a narrow
+        // panel wraps between hints and never leaves a key at the end of one
+        // line with its meaning on the next ("p" / "pin").
+        text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
+        readonly property string hints: {
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           // "web" rather than "web ui": with a page pinned to the guest this
@@ -1292,7 +1297,7 @@ Panel {
       bordered: true
       onClicked: {
         root.setCursor(entry.rowIndex)
-        if (entry.guest) { pve.openConsole(entry.guest); root.close() }
+        if (entry.guest && pve.openConsole(entry.guest)) root.close()
       }
     }
   }

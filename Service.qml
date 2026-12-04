@@ -675,24 +675,29 @@ Item {
 
   // A shell on the node itself. Same helper as a guest console, so the
   // one-time SSH key offer covers this too.
+  // Both console openers return whether something was launched, so the panel
+  // closes only then. A refusal (not running, no FreeRDP, a cluster value that
+  // is not a plain name) is said in the status line, which closing the panel
+  // would hide, leaving a key that seemed to do nothing.
   function openNodeConsole(node) {
-    if (!node) return
+    if (!node) return false
     // On a cluster the node has to be addressed by its own name; on a single
     // node the API host is the same machine and is known to resolve, which a
     // name like `pve` frequently does not.
     var target = nodes.length > 1 ? node.name : Api.hostAuthority(host)
     var problem = Api.consoleValueError({ node: node.name, host: Api.hostAuthority(host) })
-    if (problem !== "") { flashStatus(problem); return }
+    if (problem !== "") { flashStatus(problem); return false }
     runInTerminal('"$@"', [helperPath("omaprox-ssh"), nodeSshUser, target],
       node.name + "  ·  node")
     flashStatus("Console: " + node.name)
+    return true
   }
 
   function openConsole(guest) {
-    if (!guest) return
+    if (!guest) return false
     if (guest.status !== "running") {
       flashStatus(guest.name + " is not running")
-      return
+      return false
     }
 
     var key = Model.guestKey(guest)
@@ -719,7 +724,7 @@ Item {
     // its arguments to systemd, and systemd substitutes ${VAR} and $$ in them
     // whatever their shell quoting. A plain name, id or address has neither.
     var problem = Api.consoleValueError(values)
-    if (problem !== "") { flashStatus(problem); return }
+    if (problem !== "") { flashStatus(problem); return false }
 
     if (guest.type === "lxc") {
       var lxcTemplate = String(setting("lxcConsoleCommand", "") || "").trim()
@@ -744,13 +749,13 @@ Item {
       }
       runInTerminal(lxcCommand.script, lxcCommand.args, title)
       flashStatus("Console: " + guest.name)
-      return
+      return true
     }
 
     if (config && config.windows) {
       if (!rdpAvailable) {
         flashStatus("xfreerdp3 is not installed — install freerdp to open Windows guests")
-        return
+        return false
       }
       var rdpTemplate = String(setting("rdpCommand", "") || "").trim()
       if (rdpTemplate === "") {
@@ -774,7 +779,7 @@ Item {
           resolved.known ? address : "", guest.name
         ].concat(rdpUser !== "" ? ["/u:" + rdpUser] : []))
         flashStatus(resolved.known ? "RDP: " + address : "RDP: " + guest.name + " — resolving address")
-        return
+        return true
       }
 
       // A hand-written rdpCommand runs in a terminal, because whatever it does
@@ -782,7 +787,7 @@ Item {
       // made a detached xfreerdp look like a button that did nothing.
       runInTerminal(Api.renderCommand(rdpTemplate, values).script, [], title)
       flashStatus("RDP: " + address)
-      return
+      return true
     }
 
     var vmTemplate = String(setting("vmConsoleCommand", "") || "").trim()
@@ -798,6 +803,7 @@ Item {
         ] }
     runInTerminal(vmCommand.script, vmCommand.args, title)
     flashStatus("Console: " + guest.name)
+    return true
   }
 
   // "Restore the prompts": drop whatever a console helper resolved or saved
