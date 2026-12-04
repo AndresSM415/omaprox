@@ -75,6 +75,32 @@ Item {
 
   readonly property var selectedConfig: selectedKey !== "" ? (configs[selectedKey] || null) : null
 
+  // --- power ---------------------------------------------------------------
+  // What the token may do, as GET /access/permissions answers it (see
+  // Api.hasPrivilege). Asked after the token loads, every five minutes, and
+  // after a refusal; null until then, which offers nothing.
+  property var powerPerms: null
+  property double powerPermsAt: 0
+  // The guests the token may power, by guest key. Empty for a read-only
+  // token, which is what keeps the panel exactly as it was for one.
+  readonly property var powerGuests: {
+    var out = ({})
+    if (!powerPerms) return out
+    for (var i = 0; i < guests.length; i++)
+      if (Api.hasPrivilege(powerPerms, guests[i].vmid, guests[i].pool || "", "VM.PowerMgmt"))
+        out[Model.guestKey(guests[i])] = true
+    return out
+  }
+  readonly property int powerCount: Object.keys(powerGuests).length
+  // An action waiting for Enter: { key, action, name, view }, or null.
+  property var powerConfirm: null
+  // The one action in flight: { key, action, name, node, upid, startedMs }, or
+  // null. One at a time keeps every row's state readable and the answer to
+  // "what is it doing" single.
+  property var powerTask: null
+
+  onHostChanged: root.forgetPowerState()
+
   // A node is selected through the same key channel as a guest, namespaced
   // with a "node/" prefix so the two can never collide.
   readonly property var selectedNode: {
@@ -242,7 +268,9 @@ Item {
       filter: "",
       guestsLeftOut: guestsLeftOut,
       nodesLeftOut: nodesLeftOut,
-      emptyMessage: configured ? "No guests on this cluster" : ""
+      emptyMessage: configured ? "No guests on this cluster" : "",
+      powerGuests: powerGuests,
+      powerTask: powerTask
     }
   }
 
@@ -397,6 +425,7 @@ Item {
     if (root.credentialError === "" && root.lastError.indexOf("token") >= 0) root.lastError = ""
     // The watcher is the only thing that knows a usable token has arrived, so
     // it owns restarting the work that was waiting on one.
+    if (changed) root.forgetPowerState()
     if (changed && parsed.token !== "") Qt.callLater(function() { root.refresh() })
   }
 
@@ -415,13 +444,13 @@ Item {
     stdout: StdioCollector { id: out; waitForEnd: true }
     stderr: StdioCollector { id: err; waitForEnd: true }
 
-    function send(url, onDone) {
+    function send(url, onDone, method) {
       if (req.running) return false
       // The last gate before the token leaves: whatever called this, nothing
       // goes to a host that is not plainly an HTTPS host.
       if (root.hostError !== "") return false
       req.handler = onDone
-      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert })
+      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert, method: method || "GET" })
       req.command = Api.curlGet()
       req.stdinEnabled = true
       req.running = true
@@ -446,6 +475,9 @@ Item {
   Request { id: statusReq }
   Request { id: configReq }
   Request { id: agentReq }
+  Request { id: permReq }
+  Request { id: powerReq }
+  Request { id: taskReq }
 
   // Uniform completion handling. `label` names the endpoint in any error the
   // panel surfaces; `assign` receives the unwrapped `data`.
@@ -509,6 +541,148 @@ Item {
   // rejected outright — see `handle()` — because that is the one failure that
   // means the data is not merely old but no longer known to belong to this
   // host at all.
+  // ------------------------------------------------------------- power
+
+  function fetchPermissions() {
+    if (!credentialsLoaded || token === "" || host === "" || hostError !== "") return
+    if (permReq.running) return
+    permReq.send(Api.permissionsUrl(host), function(exitCode, text) {
+      // A transport failure keeps what was known; the cluster poll is what
+      // reports the connection. A refusal means nothing is offered.
+      if (exitCode !== 0) return
+      var response = Api.parseResponse(text)
+      root.powerPermsAt = Date.now()
+      root.powerPerms = response.ok && response.data && typeof response.data === "object"
+        ? response.data : null
+    })
+  }
+
+  // A new token, a new host or a rejected token: whatever was allowed before
+  // is not known to be allowed now.
+  function forgetPowerState() {
+    root.powerPerms = null
+    root.powerPermsAt = 0
+    root.powerConfirm = null
+  }
+
+  function canPower(guest) {
+    return !!(guest && powerGuests[Model.guestKey(guest)])
+  }
+
+  // Only the detail view knows a VM is paused: its own status call carries
+  // qmpstatus, while the cluster-wide record calls a paused VM running.
+  function guestPaused(guest) {
+    if (!guest || guestStatus.key !== Model.guestKey(guest) || !guestStatus.data) return false
+    var qmp = String(guestStatus.data.qmpstatus || "")
+    return qmp === "paused" || qmp === "suspended"
+  }
+
+  function powerActionsFor(guest, view) {
+    if (!canPower(guest) || (powerTask && powerTask.key === Model.guestKey(guest))) return []
+    return Model.powerActions(guest, view === "guest" && guestPaused(guest), view)
+  }
+
+  function guestByKey(key) {
+    for (var i = 0; i < guests.length; i++)
+      if (Model.guestKey(guests[i]) === key) return guests[i]
+    return null
+  }
+
+  // Asks for an action. Only one the guest offers in that view is accepted.
+  // One that cannot lose work runs at once; the rest wait in powerConfirm for
+  // confirmPower(), which Enter or the confirm button calls.
+  function requestPower(guest, action, view) {
+    if (!guest || powerActionsFor(guest, view).indexOf(action) < 0) return
+    if (powerTask) {
+      flashStatus("Wait: " + powerTask.name + " is " + Model.powerWords(powerTask.action).doing)
+      return
+    }
+    if (Model.powerNeedsConfirm(action)) {
+      root.powerConfirm = { key: Model.guestKey(guest), action: action, name: guest.name, view: view }
+      return
+    }
+    root.powerConfirm = null
+    runPower(guest, action)
+  }
+
+  function confirmPower() {
+    var pending = powerConfirm
+    root.powerConfirm = null
+    if (!pending) return
+    var guest = guestByKey(pending.key)
+    // Checked again: the guest may have changed state while the question sat.
+    if (guest && powerActionsFor(guest, pending.view).indexOf(pending.action) >= 0)
+      runPower(guest, pending.action)
+  }
+
+  function cancelPower() {
+    root.powerConfirm = null
+  }
+
+  function runPower(guest, action) {
+    var url = Api.powerUrl(host, guest.node, guest.type, guest.vmid, action)
+    if (url === "" || powerReq.running || powerTask) return
+    var task = { key: Model.guestKey(guest), action: action, name: guest.name,
+                 node: guest.node, upid: "", startedMs: Date.now() }
+    root.powerTask = task
+    var sent = powerReq.send(url, function(exitCode, text, errorText) {
+      if (exitCode !== 0) { root.finishPower(false, root.curlFailure(exitCode, errorText)); return }
+      var response = Api.parseResponse(text)
+      if (!response.ok) {
+        // Refused: what the token may do has changed, or was misread. Ask
+        // again rather than keep offering it.
+        if (response.status === 403) { root.powerPermsAt = 0; root.fetchPermissions() }
+        root.finishPower(false, response.error)
+        return
+      }
+      var upid = String(response.data || "")
+      if (upid === "") { root.finishPower(true, ""); return }
+      root.powerTask = { key: task.key, action: task.action, name: task.name,
+                         node: task.node, upid: upid, startedMs: task.startedMs }
+      taskTimer.start()
+    }, "POST")
+    if (!sent) root.powerTask = null
+  }
+
+  // The action's task, polled until Proxmox says it has stopped. A shutdown
+  // can take as long as the guest does to close its programs, so the cap is
+  // generous; past it the panel stops watching, not Proxmox.
+  function pollTask() {
+    var task = powerTask
+    if (!task || task.upid === "") { taskTimer.stop(); return }
+    if (Date.now() - task.startedMs > 600000) {
+      root.finishPower(false, "still running after 10 minutes — see Proxmox")
+      return
+    }
+    if (taskReq.running) return
+    taskReq.send(Api.taskStatusUrl(host, task.node, task.upid), function(exitCode, text) {
+      if (exitCode !== 0) return
+      var response = Api.parseResponse(text)
+      if (!response.ok || !response.data || String(response.data.status) !== "stopped") return
+      var exit = String(response.data.exitstatus || "")
+      root.finishPower(exit === "OK" || exit.indexOf("WARNINGS") === 0, exit)
+    })
+  }
+
+  Timer {
+    id: taskTimer
+    interval: 1500
+    repeat: true
+    onTriggered: root.pollTask()
+  }
+
+  function finishPower(ok, message) {
+    var task = powerTask
+    taskTimer.stop()
+    root.powerTask = null
+    if (task) {
+      flashStatus(ok ? task.name + " " + Model.powerWords(task.action).done
+        : task.name + ": " + (message || "failed"))
+    }
+    root.refresh()
+    if (root.selectedKey !== "") root.refreshSelectedStatus()
+  }
+
   function clearClusterData() {
     root.guests = []
     root.nodes = []
@@ -518,6 +692,7 @@ Item {
     root.alarmMemo = ({})
     root.guestsLeftOut = 0
     root.nodesLeftOut = 0
+    root.forgetPowerState()
   }
 
   function refresh() {
@@ -538,6 +713,7 @@ Item {
       root.refreshing = false
       root.lastRefreshMs = Date.now()
       root.queueConfigs()
+      if (Date.now() - root.powerPermsAt > 300000) root.fetchPermissions()
       // The open guest's or node's numbers come from its own endpoint, and
       // the cluster poll is the clock everything else runs on, so it drives
       // that too.
@@ -615,6 +791,8 @@ Item {
 
   function selectGuest(key) {
     if (root.selectedKey === key) return
+    // A question asked about one view does not carry into another.
+    root.powerConfirm = null
     root.selectedKey = String(key || "")
     // Drop the old guest's numbers immediately. Showing the previous guest's
     // memory under the new guest's name for one poll is worse than showing the
@@ -690,8 +868,9 @@ Item {
 
   // ------------------------------------------------------------- console
 
-  // The only thing in the plugin that acts, and it acts on this machine: it
-  // opens a window. Proxmox is not asked to do anything.
+  // Consoles act on this machine: they open a window, and Proxmox is not asked
+  // to do anything. The power actions below are the only requests that change
+  // a guest, and only a token allowed to (VM.PowerMgmt) is ever offered them.
   function nodeByName(name) {
     for (var i = 0; i < nodes.length; i++)
       if (nodes[i].name === name) return nodes[i]
@@ -989,7 +1168,7 @@ Item {
     repeat: true
     running: root.refreshing || root.statusRefreshing
     onTriggered: {
-      var slots = [clusterReq, statusReq, configReq, agentReq]
+      var slots = [clusterReq, statusReq, configReq, agentReq, permReq, powerReq, taskReq]
       for (var i = 0; i < slots.length; i++) if (slots[i].running) slots[i].running = false
       root.refreshing = false
       root.statusRefreshing = false

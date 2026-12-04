@@ -25,6 +25,8 @@ interface Guest {
   uptime: number
   netin: number
   netout: number
+  /** The pool the guest belongs to, or "". */
+  pool: string
 }
 
 /** A cluster node, as Model.splitResources() keeps it. */
@@ -67,7 +69,7 @@ interface Thresholds {
 /** The verdict Model.guestHealth() gives one guest. */
 interface Health {
   state: string
-  /** run | pause | stop | crit */
+  /** run | pause | stop | crit, and busy while a power action runs */
   led: string
   alarming: boolean
   reason: string
@@ -98,6 +100,10 @@ interface ModelState {
   /** Guests and nodes past the per-response caps. */
   guestsLeftOut?: number
   nodesLeftOut?: number
+  /** Guest keys the token may power (Api.hasPrivilege). */
+  powerGuests?: Record<string, boolean>
+  /** The one power action in flight. */
+  powerTask?: { key: string; action: string } | null
 }
 
 /** One meter on a node row. */
@@ -139,6 +145,12 @@ interface Row {
   tone?: string
   link?: string
   copy?: string
+  /** Guest row: what the cursor row offers in place of its figures. */
+  powerActions?: string[]
+  /** Power row: the guest it belongs to, its buttons, and what is running. */
+  guestKey?: string
+  actions?: { id: string; label: string }[]
+  pending?: string
   section?: string
   sectionTitle?: string
   index?: number

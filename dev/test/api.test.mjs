@@ -237,3 +237,40 @@ test("local files: a real stat notices a rewrite by rename, and reads stop at th
   assert.equal(Api.utf8Length("é"), 2);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("permissions: the guest's own entry is authoritative, even when empty", () => {
+  const perms = { "/vms": { "VM.PowerMgmt": 1 }, "/vms/101": { "VM.PowerMgmt": 0 }, "/vms/102": {} };
+  assert.equal(Api.hasPrivilege(perms, 101, "", "VM.PowerMgmt"), true, "held at its own path, propagate bit aside");
+  assert.equal(Api.hasPrivilege(perms, 102, "", "VM.PowerMgmt"), false, "an empty own entry means none (NoAccess)");
+  assert.equal(Api.hasPrivilege(perms, 103, "", "VM.PowerMgmt"), true, "inherited from /vms");
+});
+
+test("permissions: only propagating entries above the guest count", () => {
+  assert.equal(Api.hasPrivilege({ "/vms": { "VM.PowerMgmt": 0 } }, 5, "", "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": true } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "lab", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), false, "not in the pool");
+  assert.equal(Api.hasPrivilege({ "/vms": { "VM.Audit": 1 } }, 5, "", "VM.PowerMgmt"), false, "PVEAuditor alone");
+  assert.equal(Api.hasPrivilege(null, 5, "", "VM.PowerMgmt"), false);
+});
+
+test("power URLs: only known actions on plain guests become URLs", () => {
+  assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
+  assert.equal(Api.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n%201/lxc/105/status/shutdown");
+  for (const bad of ["delete", "stop", "constructor", "__proto__", "start/../../x", ""])
+    assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, bad), "", bad);
+  assert.equal(Api.powerUrl("pve", "n1", "storage", 202, "start"), "");
+  assert.equal(Api.powerUrl("pve", "n1", "qemu", "202/../1", "start"), "");
+  assert.equal(Api.permissionsUrl("pve"), "https://pve:8006/api2/json/access/permissions");
+  assert.equal(Api.taskStatusUrl("pve", "n1", "UPID:n1:0001:qmstart:202:root@pam!t:"),
+    "https://pve:8006/api2/json/nodes/n1/tasks/UPID%3An1%3A0001%3Aqmstart%3A202%3Aroot%40pam!t%3A/status");
+});
+
+test("curl config: a POST has an empty body; a GET has no method line", () => {
+  const post = Api.curlConfig("t", "https://pve/x", { method: "POST" });
+  assert.match(post, /^request = "POST"$/m);
+  assert.match(post, /^data = ""$/m);
+  assert.match(post, /^proto = "=https"$/m);
+  assert.doesNotMatch(Api.curlConfig("t", "https://pve/x", {}), /^(request|data) =/m);
+});

@@ -34,6 +34,9 @@ Panel {
   // aid rather than the only channel.
   function ledColor(led) {
     if (led === "crit") return urgent
+    // A power action under way: the theme's accent, so it reads as activity
+    // rather than as a fault.
+    if (led === "busy") return Commons.Color.accent
     if (led === "run") return foreground
     return dim
   }
@@ -299,7 +302,8 @@ Panel {
     var node = pve.selectedNode
     if (inNode && node) return String(node.status || "").toUpperCase()
     var guest = pve.selectedGuest
-    if (inGuest && guest && filter === "") return String(guest.status || "").toUpperCase()
+    if (inGuest && guest && filter === "")
+      return pve.guestPaused(guest) ? "PAUSED" : String(guest.status || "").toUpperCase()
     if (pve.alarms > 0) return pve.alarms + (pve.alarms === 1 ? " ALERT" : " ALERTS")
     return ""
   }
@@ -310,10 +314,12 @@ Panel {
   // owner.close(), i.e. through here. While pinned it is a no-op; every
   // explicit close (bar icon toggle, IPC) goes via forceClose() instead.
   function close() {
+    pve.cancelPower()
     if (!pinned) controller.hide()
   }
 
   function forceClose() {
+    pve.cancelPower()
     pinned = false
     controller.hide()
   }
@@ -339,6 +345,7 @@ Panel {
   }
 
   function moveCursor(dx, dy) {
+    pve.cancelPower()
     cursorActive = true
     if (dy !== 0 && rows.length > 0) {
       var next = cursorIndex
@@ -463,6 +470,8 @@ Panel {
   // already looking at one — at which point "in" has nowhere left to go and
   // the Proxmox UI is the thing you actually wanted.
   function activateCursor() {
+    // A question is waiting: Enter answers it, whatever the cursor is on.
+    if (pve.powerConfirm) { pve.confirmPower(); return }
     var row = currentRow
     if (!row) return
     if (row.kind === "note") {
@@ -491,6 +500,55 @@ Panel {
       return
     }
     if (pve.host !== "") { pve.openUrl(Api.normalizeHost(pve.host)); close() }
+  }
+
+  // s, R and z. Each means one action for the guest under the cursor (or the
+  // open one), picked from what that guest offers in this view, and does
+  // nothing for a guest that offers none — so on a read-only token they are
+  // dead keys, exactly as before.
+  function powerKey(key) {
+    var guest = actionGuest
+    if (!guest) return
+    var view = inGuest ? "guest" : "list"
+    var offered = pve.powerActionsFor(guest, view)
+    var wanted = key === "s" ? ["start", "shutdown"]
+      : key === "R" ? ["reboot"]
+      : view === "guest" ? ["suspend", "resume"] : []
+    for (var i = 0; i < wanted.length; i++) {
+      if (offered.indexOf(wanted[i]) >= 0) { pve.requestPower(guest, wanted[i], view); return }
+    }
+  }
+
+  // Checked against the shipped Nerd Font's charset: play, power, rotate, pause.
+  function powerGlyph(action) {
+    switch (action) {
+    case "start":
+    case "resume":   return "\uf04b"
+    case "shutdown": return "\uf011"
+    case "reboot":   return "\uf01e"
+    case "suspend":  return "\uf04c"
+    }
+    return ""
+  }
+
+  function powerKeyFor(action) {
+    switch (action) {
+    case "start":
+    case "shutdown": return "s"
+    case "reboot":   return "R"
+    case "suspend":
+    case "resume":   return "z"
+    }
+    return ""
+  }
+
+  // The guest view's power keys, for the legend: only what this guest offers.
+  function powerLegend() {
+    var actions = inGuest ? pve.powerActionsFor(pve.selectedGuest, "guest") : []
+    var out = ""
+    for (var i = 0; i < actions.length; i++)
+      out += "   " + powerKeyFor(actions[i]) + " " + Model.powerWords(actions[i]).label.toLowerCase()
+    return out
   }
 
   function openConsole() {
@@ -598,6 +656,9 @@ Panel {
         caSource: pve.caSource,
         tlsUntrusted: pve.tlsUntrusted,
         caUnusable: pve.caUnusable,
+        powerPermsLoaded: pve.powerPerms !== null,
+        powerGuests: pve.powerCount,
+        powerTask: pve.powerTask ? pve.powerTask.action + " " + pve.powerTask.name : "",
         hostError: pve.hostError,
         credentialWarning: pve.credentialWarning,
         configured: pve.configured,
@@ -758,19 +819,29 @@ Panel {
         if (!root.cursorActive) { root.cursorActive = true; return }
         root.moveCursor(dx, dy)
       }
-      onActivateRequested: if (root.cursorActive) root.activateCursor()
+      onActivateRequested: {
+        // The guest view has no cursor, but a question can still be waiting.
+        if (pve.powerConfirm) { pve.confirmPower(); return }
+        if (root.cursorActive) root.activateCursor()
+      }
       // Escape unwinds one level before it closes the panel, so it is never a
       // choice between losing your place and losing the panel.
-      onCloseRequested: if (!root.goBack()) root.close()
+      onCloseRequested: {
+        if (pve.powerConfirm) { pve.cancelPower(); return }
+        if (!root.goBack()) root.close()
+      }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (t === "/") { root.filtering = true; Qt.callLater(function() { filterField.forceActiveFocus() }) }
-        else if (t === "r") pve.refresh()
+        // A manual refresh also re-reads what the token may do, so a grant or
+        // revoke in Proxmox shows up without waiting for the next check.
+        else if (t === "r") { pve.fetchPermissions(); pve.refresh() }
         else if (t === "t") root.openConsole()
         else if (t === "o") root.openWebUi()
         else if (t === "c") root.copyCurrent()
         else if (t === "F") pve.forgetCredentials(root.actionGuest)
         else if (t === "p") root.togglePin()
+        else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
       }
 
       // Header pinned to the top, legend pinned to the bottom, list filling
@@ -921,6 +992,8 @@ Panel {
         readonly property string hints: {
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
+          if (pve.powerConfirm)
+            return "⏎ " + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
           // "web" rather than "web ui": with a page pinned to the guest this
           // key stops going to Proxmox, and a legend still promising the
           // Proxmox UI would be describing the behaviour it replaced.
@@ -929,13 +1002,14 @@ Panel {
           if (root.inNode) return "h back   t console   o web   c copy   r refresh"
           if (root.inGuest) {
             return "h back   t console   o web   c copy"
-              + (root.canReset ? "   F reset" : "") + "   r refresh"
+              + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"
           }
           // F works from the list too — it acts on the guest under the cursor —
           // so the overview has to say so rather than leaving it a key you only
           // find by drilling into a guest first.
           return "j/k move   ⏎ stats   t console   o web"
-            + (root.canReset ? "   F reset" : "") + "   / search"
+            + (root.canReset ? "   F reset" : "")
+            + (pve.powerCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
             + (root.pinAvailable ? "   p pin" : "") + "   r refresh"
         }
         color: root.dim
@@ -1032,6 +1106,7 @@ Panel {
                   case "node": return nodeComponent
                   case "meter": return meterComponent
                   case "kv": return kvComponent
+                  case "power": return powerComponent
                   }
                   return noteComponent
                 }
@@ -1188,6 +1263,16 @@ Panel {
     // Proxmox page for it. Both are worth a button; only one is worth saying
     // out loud.
     readonly property bool hasOwnPage: !!(entry.guest && pve.hasCustomWebPage(entry.guest))
+    // On the row under the cursor, a guest the token may power trades its
+    // figures for its power buttons, or for the question one of them asked.
+    // Keyed by the guest rather than the row, so the copy under NEEDS
+    // ATTENTION and the row in its own section behave as one guest.
+    readonly property bool hasCursor: root.cursorActive && root.cursorIndex === entry.rowIndex
+    readonly property string guestKey: entry.guest ? Model.guestKey(entry.guest) : ""
+    readonly property bool confirming: entry.hasCursor && entry.guestKey !== ""
+      && !!pve.powerConfirm && pve.powerConfirm.view === "list" && pve.powerConfirm.key === entry.guestKey
+    readonly property bool showPower: entry.hasCursor && !entry.confirming
+      && !!(entry.row && entry.row.powerActions && entry.row.powerActions.length > 0)
     // Room for both buttons. Widening the inset rather than overlaying them
     // keeps the name column starting at the same x on every row, which is what
     // makes the list scannable at all.
@@ -1222,7 +1307,7 @@ Panel {
       }
 
       Column {
-        width: parent.width - Style.space(8) - vmidText.width - trailingText.width - Style.space(24)
+        width: parent.width - Style.space(8) - vmidText.width - trailingBox.width - Style.space(24)
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(1)
 
@@ -1249,14 +1334,26 @@ Panel {
         }
       }
 
-      Text {
-        textFormat: Text.PlainText
-        id: trailingText
+      // Holds the figures, or the room the power controls take: those are
+      // drawn after the row-wide MouseArea below, so they win the click.
+      Item {
+        id: trailingBox
         anchors.verticalCenter: parent.verticalCenter
-        text: entry.row ? String(entry.row.trailing || "") : ""
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
+        width: entry.confirming ? confirmControls.implicitWidth
+          : entry.showPower ? powerControls.implicitWidth : trailingText.implicitWidth
+        height: trailingText.implicitHeight
+
+        Text {
+          textFormat: Text.PlainText
+          id: trailingText
+          visible: !entry.showPower && !entry.confirming
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          text: entry.row ? String(entry.row.trailing || "") : ""
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
       }
     }
 
@@ -1298,6 +1395,76 @@ Panel {
       onClicked: {
         root.setCursor(entry.rowIndex)
         if (entry.guest && pve.openConsole(entry.guest)) root.close()
+      }
+    }
+
+    Row {
+      id: powerControls
+      visible: entry.showPower
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(4)
+
+      Repeater {
+        model: entry.showPower ? entry.row.powerActions : []
+        delegate: PanelActionButton {
+          iconText: root.powerGlyph(modelData)
+          tooltipText: Model.powerWords(modelData).label + " " + (entry.row ? entry.row.name : "")
+            + "  (" + root.powerKeyFor(modelData) + ")"
+          foreground: root.dim
+          hoverColor: root.foreground
+          fontFamily: root.fontFamily
+          fontSize: Style.font.bodySmall
+          size: Style.space(20)
+          bordered: true
+          onClicked: {
+            root.setCursor(entry.rowIndex)
+            pve.requestPower(entry.guest, modelData, "list")
+          }
+        }
+      }
+    }
+
+    Row {
+      id: confirmControls
+      visible: entry.confirming
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(4)
+
+      Text {
+        textFormat: Text.PlainText
+        anchors.verticalCenter: parent.verticalCenter
+        text: entry.confirming ? Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "?" : ""
+        color: Commons.Color.accent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      PanelActionButton {
+        iconText: "\uf00c"
+        tooltipText: "Confirm  (Enter)"
+        foreground: Commons.Color.accent
+        hoverColor: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        size: Style.space(20)
+        bordered: true
+        onClicked: pve.confirmPower()
+      }
+
+      PanelActionButton {
+        iconText: "\uf00d"
+        tooltipText: "Cancel  (Esc)"
+        foreground: root.dim
+        hoverColor: root.foreground
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        size: Style.space(20)
+        bordered: true
+        onClicked: pve.cancelPower()
       }
     }
   }
@@ -1563,4 +1730,121 @@ Panel {
   Component { id: meterComponent; MeterRow {} }
   Component { id: kvComponent; KvRow {} }
   Component { id: noteComponent; NoteRow {} }
+  Component { id: powerComponent; PowerRow {} }
+
+  // The guest view's POWER section: a button for each action the guest offers,
+  // what is running while it runs, and the question an action asked.
+  component PowerRow: Item {
+    id: power
+    property var row: null
+    property int rowIndex: -1
+
+    readonly property var guest: row ? pve.guestByKey(String(row.guestKey || "")) : null
+    readonly property var confirm: row && pve.powerConfirm && pve.powerConfirm.view === "guest"
+      && pve.powerConfirm.key === row.guestKey ? pve.powerConfirm : null
+
+    implicitHeight: powerColumn.implicitHeight + Style.spacing.lg
+
+    Column {
+      id: powerColumn
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(8)
+      anchors.rightMargin: Style.space(8)
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        visible: text !== ""
+        text: power.row ? String(power.row.pending || "") : ""
+        color: Commons.Color.accent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      Flow {
+        width: parent.width
+        spacing: Style.space(8)
+        visible: !power.confirm
+
+        Repeater {
+          model: power.row && power.row.actions ? power.row.actions : []
+          delegate: Button {
+            text: modelData.label
+            iconText: root.powerGlyph(modelData.id)
+            tooltipText: modelData.label + "  (" + root.powerKeyFor(modelData.id) + ")"
+            bordered: true
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            fontSize: Style.font.bodySmall
+            iconSize: Style.font.bodySmall
+            onClicked: pve.requestPower(power.guest, modelData.id, "guest")
+          }
+        }
+      }
+
+      Rectangle {
+        visible: !!power.confirm
+        width: parent.width
+        height: confirmColumn.implicitHeight + Style.space(16)
+        radius: Style.space(6)
+        color: "transparent"
+        border.width: 1
+        border.color: Commons.Color.accent
+
+        Column {
+          id: confirmColumn
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(8)
+          spacing: Style.space(6)
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: power.confirm ? Model.powerWords(power.confirm.action).label + " " + power.confirm.name + "?" : ""
+            color: Commons.Color.accent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            elide: Text.ElideRight
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: power.confirm ? Model.powerWords(power.confirm.action).ask : ""
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Row {
+            spacing: Style.space(8)
+
+            Button {
+              text: (power.confirm ? Model.powerWords(power.confirm.action).label : "") + "  ⏎"
+              active: true
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onClicked: pve.confirmPower()
+            }
+
+            Button {
+              text: "Cancel  esc"
+              bordered: true
+              foreground: root.dim
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onClicked: pve.cancelPower()
+            }
+          }
+        }
+      }
+    }
+  }
 }

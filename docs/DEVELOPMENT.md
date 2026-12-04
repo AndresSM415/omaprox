@@ -86,6 +86,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   (`Panel.filterKey`, using Omarchy's `Util.editsFilter`), and Ctrl+V or
   Shift+Insert pastes at most 256 bytes, giving up after two seconds
   (`filterPaste`). Don't put a `TextField` back.
+- **Power actions are the only writes, and stay narrow** (0.4.0). They are
+  offered only where `GET /access/permissions` shows `VM.PowerMgmt`
+  (`Api.hasPrivilege`), POSTed only to the five endpoints in
+  `Api.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
+  and never reachable over IPC. Proxmox enforces the permission on every
+  request regardless.
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 

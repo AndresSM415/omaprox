@@ -214,6 +214,57 @@ function agentInterfacesUrl(host, node, vmid) {
   );
 }
 
+// What the token may do, at every path where it may do anything. Any token
+// may ask about itself; nothing beyond authentication is needed.
+/** @param {string} host @returns {string} */
+function permissionsUrl(host) {
+  return apiBase(host) + "/access/permissions";
+}
+
+// The only status endpoints Omaprox ever POSTs to. An action is looked up
+// here before it becomes part of a URL, so no other string can reach one.
+/** @type {Record<string, string>} */
+var POWER_ENDPOINTS = {
+  start: "start",
+  shutdown: "shutdown",
+  reboot: "reboot",
+  suspend: "suspend",
+  resume: "resume",
+};
+
+// "" for anything that is not a known action on a plain QEMU or LXC guest.
+/** @param {string} host @param {string} node @param {string} vtype @param {number|string} vmid @param {string} action @returns {string} */
+function powerUrl(host, node, vtype, vmid, action) {
+  if (!Object.prototype.hasOwnProperty.call(POWER_ENDPOINTS, action)) return "";
+  if (vtype !== "qemu" && vtype !== "lxc") return "";
+  if (!/^\d+$/.test(String(vmid))) return "";
+  return (
+    apiBase(host) +
+    "/nodes/" +
+    encodeURIComponent(node) +
+    "/" +
+    vtype +
+    "/" +
+    vmid +
+    "/status/" +
+    POWER_ENDPOINTS[action]
+  );
+}
+
+// A power action answers at once with a task id (UPID); this is where to ask
+// how that task went.
+/** @param {string} host @param {string} node @param {string} upid @returns {string} */
+function taskStatusUrl(host, node, upid) {
+  return (
+    apiBase(host) +
+    "/nodes/" +
+    encodeURIComponent(node) +
+    "/tasks/" +
+    encodeURIComponent(upid) +
+    "/status"
+  );
+}
+
 // The web UI's deep link for one guest. Proxmox encodes the tree selection in
 // the fragment; everything after the type/vmid pair is positional state the UI
 // fills in itself.
@@ -265,6 +316,35 @@ function normalizeWebUrl(value) {
   return "https://" + url;
 }
 
+// ---------------------------------------------------------------- permissions
+
+// Whether the token holds `priv` on one guest, read from GET
+// /access/permissions: a map of path to { privilege: propagate }, the token's
+// effective permissions at every path where it has any.
+//
+// An entry for the guest's own path is the answer as it stands. Proxmox has
+// already folded in inheritance and any NoAccess there, so an empty entry
+// means none at all. Without one, the guest has whatever propagates down from
+// `/`, `/vms` or its pool. Proxmox checks again on every request, so a wrong
+// answer here can only show a button the server then refuses; it can never
+// grant anything.
+/** @param {Record<string, Record<string, unknown>>|null} perms @param {number|string} vmid @param {string} pool @param {string} priv @returns {boolean} */
+function hasPrivilege(perms, vmid, pool, priv) {
+  if (!perms || typeof perms !== "object") return false;
+  var own = perms["/vms/" + vmid];
+  if (own && typeof own === "object")
+    return Object.prototype.hasOwnProperty.call(own, priv);
+  var inherited = ["/", "/vms"];
+  if (pool) inherited.push("/pool/" + pool);
+  for (var i = 0; i < inherited.length; i++) {
+    var entry = perms[inherited[i]];
+    if (!entry || typeof entry !== "object") continue;
+    var propagates = entry[priv];
+    if (propagates === 1 || propagates === true || propagates === "1") return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- transport
 
 // curl config text for `curl -K -`. Only the token travels this way: argv is
@@ -290,7 +370,7 @@ function curlQuote(value) {
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-/** @param {string} token @param {string} url @param {{caCert?: string}} [options] @returns {string} */
+/** @param {string} token @param {string} url @param {{caCert?: string, method?: string}} [options] @returns {string} */
 function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -314,6 +394,12 @@ function curlConfig(token, url, options) {
   // is what caCert is for; without one, curl checks against the system's
   // trusted CAs, which covers a node behind a real certificate.
   if (opts.caCert) lines.push("cacert = " + curlQuote(opts.caCert));
+  // The power actions, and nothing else, are POSTs. Their endpoints take no
+  // parameters, so the body is empty; API tokens need no CSRF header.
+  if (opts.method === "POST") {
+    lines.push('request = "POST"');
+    lines.push('data = ""');
+  }
   // The status code is appended on its own line because Proxmox answers 401
   // with a body that is either empty or indistinguishable from a successful
   // one, so the body alone cannot tell a rejected token from an empty cluster.

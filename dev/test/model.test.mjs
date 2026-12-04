@@ -210,3 +210,48 @@ test("the caps keep the lowest entries whatever order the response uses", () => 
   assert.equal(split.nodesLeftOut, 200);
   assert.equal(Model.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
 });
+
+test("splitResources keeps the pool, which permissions inherit through", () => {
+  const split = Model.splitResources([{ type: "qemu", vmid: 5, pool: "lab" }, { type: "lxc", vmid: 6 }], {});
+  assert.deepEqual(plain(split.guests.map((g) => g.pool)), ["lab", ""]);
+});
+
+test("power actions: what each state offers in the list and the guest view", () => {
+  const vm = (over) => guest(Object.assign({ type: "qemu" }, over));
+  assert.deepEqual(plain(Model.powerActions(vm(), false, "list")), ["shutdown", "reboot"]);
+  assert.deepEqual(plain(Model.powerActions(vm(), false, "guest")), ["shutdown", "reboot", "suspend"]);
+  assert.deepEqual(plain(Model.powerActions(guest(), false, "guest")), ["shutdown", "reboot"], "no suspend for a container");
+  assert.deepEqual(plain(Model.powerActions(vm({ status: "stopped" }), false, "list")), ["start"]);
+  assert.deepEqual(plain(Model.powerActions(vm(), true, "guest")), ["resume"]);
+  assert.deepEqual(plain(Model.powerActions(vm(), true, "list")), []);
+  assert.deepEqual(plain(Model.powerActions(vm({ lock: "backup" }), false, "guest")), []);
+  assert.equal(Model.powerNeedsConfirm("shutdown"), true);
+  assert.equal(Model.powerNeedsConfirm("start"), false);
+  assert.equal(Model.powerNeedsConfirm("resume"), false);
+});
+
+test("guest rows: power only for allowed guests, and a running action takes over the row", () => {
+  const s = state({ guests: [guest({ vmid: 101 }), guest({ vmid: 102 })], powerGuests: { "pve/lxc/101": true } });
+  const rows = Model.buildRows(s);
+  assert.deepEqual(plain(rows.find((r) => r.vmid === 101).powerActions), ["shutdown", "reboot"]);
+  assert.deepEqual(plain(rows.find((r) => r.vmid === 102).powerActions), [], "a read-only guest offers nothing");
+  const busy = Model.buildRows(Object.assign({}, s, { powerTask: { key: "pve/lxc/101", action: "shutdown" } }));
+  const row = busy.find((r) => r.vmid === 101);
+  assert.equal(row.detail, "shutting down…");
+  assert.equal(row.led, "busy");
+  assert.deepEqual(plain(row.powerActions), []);
+});
+
+test("guest view: a POWER row for allowed guests, resume while paused", () => {
+  const vm = guest({ vmid: 204, type: "qemu" });
+  const base = { guests: [vm], selectedGuest: vm, powerGuests: { "pve/qemu/204": true } };
+  const power = (over) => Model.buildRows(state(Object.assign({}, base, over))).find((r) => r.kind === "power");
+  assert.deepEqual(plain(power({}).actions.map((a) => a.id)), ["shutdown", "reboot", "suspend"]);
+  assert.equal(power({}).sectionTitle, "POWER");
+  const paused = power({ guestStatus: { key: "pve/qemu/204", data: { status: "running", qmpstatus: "paused" } } });
+  assert.deepEqual(plain(paused.actions.map((a) => a.id)), ["resume"]);
+  const running = power({ powerTask: { key: "pve/qemu/204", action: "reboot" } });
+  assert.equal(running.pending, "rebooting…");
+  assert.equal(running.actions.length, 0);
+  assert.equal(power({ powerGuests: {} }), undefined, "read-only: no POWER section");
+});
