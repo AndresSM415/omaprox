@@ -271,6 +271,11 @@ Everything else lives in the widget's entry in
 Placeholders for the three command templates: `{vmid}` `{name}` `{node}`
 `{host}` `{address}` `{nodeUser}` `{guestUser}` `{rdpUser}`.
 
+Each placeholder is handed to the shell as data, never pasted into the
+command as text: whatever a guest's name or address contains, it arrives as
+one argument and is never run. Write placeholders bare (`ssh {guestUser}@{address}`)
+or inside double quotes; inside single quotes they are not filled in.
+
 **Node names that do not resolve** — common when you reach Proxmox by IP and
 have no local DNS — break the default container console, because `{node}` is
 a Proxmox node *name*, not necessarily a hostname. On a single node use

@@ -584,31 +584,40 @@ var DEFAULT_RDP_CONSOLE =
 var DEFAULT_RDP_CONSOLE_USER =
   "xfreerdp3 /v:{address} /u:{rdpUser} /dynamic-resolution +clipboard";
 
-// Placeholders are substituted, not shell-interpolated: the values come from
-// the Proxmox API and a template the user wrote, and a guest named
-// `; rm -rf ~` should stay a string. Anything that is not a known placeholder
-// is left alone so the rest of the command keeps working.
+// A template becomes a script and the values it names, kept apart. Each
+// placeholder turns into a positional parameter (${1}, ${2}, …) and its value
+// travels as that argument: Service.runInTerminal runs
+// `bash -c <script> omaprox <args…>`. bash expands a parameter only after it
+// has parsed the script, so a value is never read as code — not a guest named
+// `; rm -rf ~`, not one carrying quotes meant to close the template's own,
+// wherever the template puts the placeholder. `IFS=` and `set -f` make an
+// unquoted expansion exactly one literal word: no splitting on spaces, no
+// globbing. Inside the template's own double quotes it is one word anyway;
+// inside single quotes it stays the text ${1}, which runs nothing (and does
+// not work either, which the README says). Anything that is not a known
+// placeholder is left alone so the rest of the command keeps working.
 //
 // `{host}` exists because `{node}` is a Proxmox node *name*, and a node name
 // is only a hostname if something on the network resolves it. Plenty of
 // single-node setups reach Proxmox by address and have no DNS entry for
 // `pve` at all, which makes the default container console fail with a name
 // lookup error rather than anything that points at the cause.
-/** @param {string} template @param {Record<string, unknown>} values @returns {string} */
+/** @param {string} template @param {Record<string, unknown>} values @returns {{script: string, args: string[]}} */
 function renderCommand(template, values) {
-  return String(template || "").replace(
+  /** @type {string[]} */
+  var args = [];
+  /** @type {Record<string, number>} */
+  var slots = {};
+  var body = String(template || "").replace(
     /\{(vmid|name|node|host|address|nodeUser|guestUser|rdpUser)\}/g,
     function (match, key) {
-      var value = values[key];
-      return value === undefined || value === null
-        ? ""
-        : shellQuote(String(value));
+      if (!Object.prototype.hasOwnProperty.call(slots, key)) {
+        var value = values[key];
+        args.push(value === undefined || value === null ? "" : String(value));
+        slots[key] = args.length;
+      }
+      return "${" + slots[key] + "}";
     },
   );
-}
-
-// Single-quote for POSIX shells, closing and reopening around embedded quotes.
-/** @param {unknown} value @returns {string} */
-function shellQuote(value) {
-  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+  return { script: "IFS=; set -f; " + body, args: args };
 }

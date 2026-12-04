@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import "Api.js" as Api
 import "Model.js" as Model
 
@@ -673,9 +672,7 @@ Item {
     // node the API host is the same machine and is known to resolve, which a
     // name like `pve` frequently does not.
     var target = nodes.length > 1 ? node.name : Api.hostAuthority(host)
-    runInTerminal(
-      Util.shellQuote(helperPath("omaprox-ssh")) + " "
-        + Util.shellQuote(nodeSshUser) + " " + Util.shellQuote(target),
+    runInTerminal('"$@"', [helperPath("omaprox-ssh"), nodeSshUser, target],
       node.name + "  ·  node")
     flashStatus("Console: " + node.name)
   }
@@ -722,15 +719,12 @@ Item {
         // connection targets its node: the helper needs them to ask for, and
         // file, a web page against the container rather than against the node
         // every container on it shares.
-        lxcCommand = Util.shellQuote(helperPath("omaprox-ssh"))
-          + " --vmid " + Util.shellQuote(String(guest.vmid))
-          + " --guess " + Util.shellQuote(guest.name)
-          + " --"
-          + " " + Util.shellQuote(nodeSshUser)
-          + " " + Util.shellQuote(lxcHost)
-          + " pct enter " + Util.shellQuote(String(guest.vmid))
+        lxcCommand = { script: '"$@"', args: [
+          helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", guest.name,
+          "--", nodeSshUser, lxcHost, "pct", "enter", String(guest.vmid)
+        ] }
       }
-      runInTerminal(lxcCommand, title)
+      runInTerminal(lxcCommand.script, lxcCommand.args, title)
       flashStatus("Console: " + guest.name)
       return
     }
@@ -768,7 +762,8 @@ Item {
       // A hand-written rdpCommand runs in a terminal, because whatever it does
       // about credentials it will need somewhere to ask — that was the bug that
       // made a detached xfreerdp look like a button that did nothing.
-      runInTerminal(Api.renderCommand(rdpTemplate, values), title)
+      var rdpCommand = Api.renderCommand(rdpTemplate, values)
+      runInTerminal(rdpCommand.script, rdpCommand.args, title)
       flashStatus("RDP: " + address)
       return
     }
@@ -780,13 +775,11 @@ Item {
       // there is no no-tty relaunch to arrange — an unresolved address is
       // simply asked for inline, the same terminal the console itself opens
       // in.
-      : Util.shellQuote(helperPath("omaprox-ssh"))
-        + " --vmid " + Util.shellQuote(String(guest.vmid))
-        + " --guess " + Util.shellQuote(guest.name)
-        + " --"
-        + " " + Util.shellQuote(guestSshUser)
-        + " " + Util.shellQuote(resolved.known ? address : "")
-    runInTerminal(vmCommand, title)
+      : { script: '"$@"', args: [
+          helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", guest.name,
+          "--", guestSshUser, resolved.known ? address : ""
+        ] }
+    runInTerminal(vmCommand.script, vmCommand.args, title)
     flashStatus("Console: " + guest.name)
   }
 
@@ -841,15 +834,21 @@ Item {
   // The window is held open only when the command fails. On success it closes
   // with the session, and on failure the error stays on screen instead of
   // flashing past.
-  function runInTerminal(command, title) {
-    var script = String(command)
+  //
+  // Values never become part of the script. `script` is a constant ('"$@"',
+  // which runs the argv as given) or a rendered template whose placeholders are
+  // positional parameters (Api.renderCommand); `args` carries the values as
+  // bash's positional parameters, which it expands without re-reading them as
+  // code. "omaprox" is $0.
+  function runInTerminal(script, args, title) {
+    var held = String(script)
       + '; __rc=$?; if [ $__rc -ne 0 ]; then printf "\\n[exited %s] press enter to close" "$__rc"; read -r _; fi'
     Quickshell.execDetached([
       "setsid", "uwsm-app", "--", "xdg-terminal-exec",
       "--app-id=org.omarchy.terminal",
       "--title=" + String(title || "proxmox"),
-      "-e", "bash", "-c", script
-    ])
+      "-e", "bash", "-c", held, "omaprox"
+    ].concat(args || []))
   }
 
   // Checked once at startup so a missing freerdp is reported when the button

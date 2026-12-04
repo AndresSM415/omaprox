@@ -23,6 +23,17 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   and `--` before every ssh target.
 - **Every `Text` renders plain text** (0.3.5), so a string from the cluster
   cannot carry markup or load a remote image.
+- **The RDP pin is the only trust** (review of 0.3.5). Every FreeRDP the
+  helper starts runs with `XDG_CONFIG_HOME` set to Omaprox's own FreeRDP home,
+  whose `certs/` and `server/` are emptied before each launch, and with
+  `SSL_CERT_FILE`/`SSL_CERT_DIR` pointed at nothing. Measured against the
+  sample server, each of those four sources accepted a certificate the pin did
+  not match: the system CA file and folder, FreeRDP's own CA folder, and its
+  certificate store.
+- **Console values never become shell code** (review of 0.3.5). Defaults run
+  as argv through `"$@"`; templates get positional parameters
+  (`Api.renderCommand` → `{script, args}`, with `IFS=; set -f;`). 0.3.5's
+  quoting broke when a template put a placeholder inside its own quotes.
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 

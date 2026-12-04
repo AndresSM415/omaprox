@@ -256,12 +256,10 @@ remember() {
 # reading a certificate.
 #
 # Only the certificate pinned for this address is accepted. `deny` refuses
-# anything else without asking. `name:omaprox-pinned` makes FreeRDP look its own
-# certificate store (~/.config/freerdp/server/) up under a name nothing is ever
-# stored under: without it, a certificate FreeRDP had stored for this address
-# earlier — by trust on first use, or by any xfreerdp run of your own — is
-# accepted even when it is not the pinned one. Measured against FreeRDP's
-# sample server, both ways round.
+# anything else without asking. `name:omaprox-pinned` makes FreeRDP look its
+# certificate store up under a name nothing is ever stored under; freerdp_env
+# below empties that store and every other source of trust besides, so the
+# pin is the only thing left that can accept a certificate.
 #
 # Standard RDP security is turned off because it has no certificate at all: a
 # machine answering for this address could negotiate down to it and be handed
@@ -274,6 +272,27 @@ cert_args() {
     printf '%s\n' "/cert:deny,name:omaprox-pinned"
   fi
   printf '%s\n' "/sec:rdp:off"
+}
+
+# A pin only means something if nothing else can vouch for a certificate, and
+# FreeRDP trusts four other places: the system's CA file and CA folder, its own
+# CA folder ($XDG_CONFIG_HOME/freerdp/certs) and its store of certificates seen
+# before ($XDG_CONFIG_HOME/freerdp/server). Each was measured, against FreeRDP's
+# sample server, accepting a certificate the pin did not match. So every
+# FreeRDP this script starts runs in a home of Omaprox's own whose trust parts
+# are emptied before each launch, with the CA variables pointed at nothing.
+# The rest of that home is kept: a server that issues RDP licences stores them
+# there, and asking for a new one on every connection would use them up.
+FREERDP_HOME=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/freerdp
+
+freerdp_env() {
+  local trust=$FREERDP_HOME/freerdp
+  mkdir -p "$trust" || return 1
+  rm -rf -- "$trust/certs" "$trust/server" "$trust/known_hosts" "$trust/known_hosts2" \
+    "$FREERDP_HOME/no-ca" "$FREERDP_HOME/no-ca.pem"
+  mkdir -p "$FREERDP_HOME/no-ca" && : >"$FREERDP_HOME/no-ca.pem" || return 1
+  printf '%s\n' "XDG_CONFIG_HOME=$FREERDP_HOME" \
+    "SSL_CERT_FILE=$FREERDP_HOME/no-ca.pem" "SSL_CERT_DIR=$FREERDP_HOME/no-ca"
 }
 
 # One argument per line, to be piped into /args-from:stdin. A value holding a
@@ -339,9 +358,11 @@ probe_fingerprint() {
   reachable || return 2
   local log fp
   log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
-  local -a certopts
+  local -a certopts trustenv
   mapfile -t certopts < <(cert_args "")
-  setsid -w timeout 10 env -u FREERDP_ASKPASS xfreerdp3 "/v:$ADDRESS" \
+  mapfile -t trustenv < <(freerdp_env) || { rm -f "$log"; return 1; }
+  ((${#trustenv[@]})) || { rm -f "$log"; return 1; }
+  setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
     /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
     /auth-pkg-list:none,ntlm +auth-only </dev/null >"$log" 2>&1
   fp=$(grep -oE "$FINGERPRINT_RE" "$log" | head -1)
@@ -413,7 +434,10 @@ launch_watched() {
   # so a session refused at the handshake can be ended rather than left behind.
   local pidfile
   pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
-  setsid bash -c 'echo $$ >"$3"; exec 0<"$1"; rm -f "$1"; exec xfreerdp3 /args-from:stdin >"$2" 2>&1' \
+  local -a trustenv
+  mapfile -t trustenv < <(freerdp_env)
+  if ((${#trustenv[@]} == 0)); then rm -f "$log" "$args_file" "$pidfile"; return 2; fi
+  setsid env "${trustenv[@]}" bash -c 'echo $$ >"$3"; exec 0<"$1"; rm -f "$1"; exec xfreerdp3 /args-from:stdin >"$2" 2>&1' \
     _ "$args_file" "$log" "$pidfile" &
 
   while ((waited < 24)); do
