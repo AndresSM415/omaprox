@@ -519,6 +519,18 @@ Panel {
     }
   }
 
+  // A question in the list belongs to the row showing it. The moment the guest
+  // under the cursor is no longer the one asked about — the pointer drifted to
+  // another row, a poll reordered the list under a still cursor, or the cursor
+  // was hidden — the question is off the screen, and Enter must not answer it:
+  // Enter would mean "open this row" to anyone looking at the panel.
+  function dropStalePowerQuestion() {
+    var pending = pve.powerConfirm
+    if (!pending || pending.view !== "list") return
+    var guest = root.cursorActive ? root.actionGuest : null
+    if (!guest || Model.guestKey(guest) !== pending.key) pve.cancelPower()
+  }
+
   // Checked against the shipped Nerd Font's charset: play, power, rotate, pause.
   function powerGlyph(action) {
     switch (action) {
@@ -620,7 +632,11 @@ Panel {
   onRowsChanged: {
     clampCursor()
     reconcileRows()
+    dropStalePowerQuestion()
   }
+
+  onCursorIndexChanged: dropStalePowerQuestion()
+  onCursorActiveChanged: dropStalePowerQuestion()
 
   Component.onCompleted: reconcileRows()
 
