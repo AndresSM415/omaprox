@@ -47,7 +47,17 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   name: a terminal acts on them, and Ghostty's default `clipboard-write =
   allow` lets OSC 52 replace the clipboard. Bidi controls go too.
 - **One response lists at most 2000 guests and 200 nodes** (`Model.MAX_GUESTS`,
-  `MAX_NODES`); the overview says how many were left out.
+  `MAX_NODES`); the overview says how many were left out. The caps apply while
+  the response is read (`Model.lowest`): no more than twice the cap is ever
+  held, and a record that cannot make the cut is never built. Building and
+  sorting everything first, then cutting, is the finding the marketplace gave
+  another Proxmox plugin.
+- **The filter is not a text field.** On Qt 6.12 under Wayland, a writable
+  `TextInput` reads another program's clipboard offer on every clipboard
+  change, with no limit on size or time. Keys are typed into a plain line
+  (`Panel.filterKey`, using Omarchy's `Util.editsFilter`), and Ctrl+V or
+  Shift+Insert pastes at most 256 bytes, giving up after two seconds
+  (`filterPaste`). Don't put a `TextField` back.
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 
@@ -72,9 +82,6 @@ Things that cost time here, recorded so they do not cost it twice:
 - **`hostLabel` must not shorten an address.** Trimming at the first dot turns a
   perfectly good title into `10`, and the panel spent a while calling itself
   `127`.
-- **A `TextField` holds its own text independently of the property bound to it.**
-  Clearing `filter` on reopen without clearing `filterField.text` left the last
-  search visible in the box, and the next keystroke appended to it.
 - **Check Nerd Font codepoints before using them.** Read the installed font's
   charset rather than trusting a chart; a missing glyph renders as tofu or, worse,
   as an unrelated character that looks deliberate.

@@ -46,6 +46,9 @@ Panel {
   property int cursorIndex: 0
   property string filter: ""
   property bool filtering: false
+  // The most a filter holds. A Proxmox name is at most 63 characters, so
+  // nothing longer could match one.
+  readonly property int maxFilterLength: 64
 
   // Where the cursor was in the overview, restored on the way back out. Coming
   // back from a guest to find the cursor reset to the top is the small thing
@@ -374,13 +377,12 @@ Panel {
     finishDrill()
   }
 
-  // Entering a guest or node from the list, or from search. The search field
-  // keeps its own text and focus independently of the filter, so both have to
-  // be dropped here or the next keystroke resumes filtering.
+  // Entering a guest or node from the list, or from search. The filter line
+  // holds the keyboard while it is up, so it has to be dropped here or the
+  // next keystroke resumes filtering.
   function finishDrill() {
     filter = ""
     filtering = false
-    filterField.text = ""
     cursorIndex = 0
     cursorActive = root.cursorMeaningful
     keyCatcher.forceActiveFocus()
@@ -401,10 +403,49 @@ Panel {
   function leaveSearch() {
     filtering = false
     filter = ""
-    filterField.text = ""
     cursorIndex = inGuest || inNode ? 0 : overviewCursor
     clampCursor()
     keyCatcher.forceActiveFocus()
+  }
+
+  function setFilter(text) {
+    filter = String(text).slice(0, maxFilterLength)
+    cursorIndex = 0
+    cursorActive = true
+  }
+
+  // Keys while the filter line is up. Every key is taken here, so none of
+  // them also moves the list or triggers a panel shortcut.
+  function filterKey(event) {
+    event.accepted = true
+    var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+    if (event.key === Qt.Key_Escape) leaveSearch()
+    else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) moveCursor(0, event.key === Qt.Key_Down ? 1 : -1)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) activateCursor()
+    // Backspace, Ctrl+Backspace and Ctrl+U, as every Omarchy filter has them.
+    else if (Util.editsFilter(event, filter)) setFilter(Util.editedFilter(event, filter))
+    else if ((event.key === Qt.Key_V && event.modifiers === Qt.ControlModifier)
+        || (event.key === Qt.Key_Insert && event.modifiers === Qt.ShiftModifier)) {
+      if (!filterPaste.running) filterPaste.running = true
+    }
+    else if (plain && event.text.length === 1 && Model.cleanText(event.text) === event.text && event.text >= " ")
+      setFilter(filter + event.text)
+  }
+
+  // Paste into the filter, in a bounded amount: at most 256 bytes, and given up
+  // after two seconds, so another program's clipboard can neither flood the
+  // shell nor keep it waiting. Only the first line is kept, and only
+  // printable characters.
+  Process {
+    id: filterPaste
+    command: ["bash", "-c", "timeout 2 wl-paste --no-newline --type text 2>/dev/null | head -c 256"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!root.filtering) return
+        var line = Model.cleanText(String(text).split(/[\r\n]/)[0]).replace(/\ufffd/g, "")
+        if (line !== "") root.setFilter(root.filter + line)
+      }
+    }
   }
 
   function setCursor(index) {
@@ -514,10 +555,6 @@ Panel {
     pve.selectGuest("")
     filter = ""
     filtering = false
-    // The field holds its own text independently of `filter`, so clearing only
-    // the property left the previous search visible in the box the next time
-    // `/` was pressed — and typing then appended to it.
-    filterField.text = ""
     pve.refresh()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -825,30 +862,45 @@ Panel {
           wrapMode: Text.WordWrap
         }
 
-        TextField {
+        // The filter line. Deliberately not a text field. On Qt 6.12 under
+        // Wayland, a writable TextInput reads whatever another program offers on
+        // the clipboard each time the clipboard changes, focused or not, with
+        // no limit on size or time; an endless offer would freeze the whole
+        // shell, not just this panel. Keys are typed in here instead, the way
+        // Omarchy's own emoji picker takes its filter (filterKey), and paste
+        // goes through filterPaste. Input methods only reach text-input items,
+        // but a filter only ever matches Proxmox names and ids, which are
+        // plain ASCII.
+        BorderSurface {
           id: filterField
+          readonly property var spec: Border.controlSpec("focus", root.foreground, Commons.Color.accent)
           visible: root.filtering
-          height: visible ? implicitHeight : 0
           width: parent.width
-          placeholderText: "Filter guests"
-          foreground: root.foreground
-          font.family: root.fontFamily
-          onTextChanged: {
-            root.filter = text
-            root.cursorIndex = 0
-            root.cursorActive = true
-          }
-          Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape) {
-              root.leaveSearch()
-              event.accepted = true
-            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-              root.moveCursor(0, event.key === Qt.Key_Down ? 1 : -1)
-              event.accepted = true
-            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-              root.activateCursor()
-              event.accepted = true
-            }
+          height: filterField.visible
+            ? filterText.implicitHeight + 2 * Style.spacing.inputPaddingY
+              + Border.top(filterField.spec) + Border.bottom(filterField.spec)
+            : 0
+          color: Style.controlFill(true, false, root.foreground, Commons.Color.accent)
+          borderSpec: filterField.spec
+          radius: Style.cornerRadius
+          Keys.onPressed: function(event) { root.filterKey(event) }
+
+          Text {
+            id: filterText
+            textFormat: Text.PlainText
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Style.spacing.controlPaddingX + Border.left(filterField.spec)
+            anchors.rightMargin: Style.spacing.controlPaddingX + Border.right(filterField.spec)
+            // A bar caret after what was typed; with nothing typed yet, the
+            // placeholder in the same muted colour the text field used.
+            text: root.filter !== "" ? root.filter + "\u258f" : "Filter guests"
+            color: root.filter !== "" ? root.foreground : Qt.darker(root.foreground, 1.6)
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            // Long filters keep their end in view, where the typing is.
+            elide: Text.ElideLeft
           }
         }
       }

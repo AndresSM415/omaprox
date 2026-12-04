@@ -74,11 +74,14 @@ that does.
     request watchdog in `Service.qml`.
   - **Responses:** capped twice. *Where:* `max-filesize` in `Api.curlConfig`
     and `head -c` in `Api.curlGet`.
-  - **Items:** rule: cap the count while parsing, before anything is sorted or
-    kept. A byte cap alone isn't accepted as the bound.
-  - **Text input:** rule: a text field must not read the clipboard unbounded.
-    Keep it unloaded or read-only when idle, and route every paste through a
-    byte- and time-limited helper.
+  - **Items:** capped while parsing, before anything is sorted or kept. A byte
+    cap alone isn't accepted as the bound. *Where:* `Model.lowest` in
+    `Model.splitResources`.
+  - **Text input:** nothing reads the clipboard unbounded. *Where:* the filter
+    is a plain line fed by keys, not a text field, and paste takes at most 256
+    bytes within two seconds (`filterPaste` in `Panel.qml`). Any future text
+    field must be unloaded or read-only when idle, with every paste going
+    through a byte- and time-limited helper.
 - **Requests belong to the host and token that started them.** Rule: a
   response that arrives after a host or token change must be dropped.
 - **Files:**
