@@ -16,6 +16,7 @@
 //
 // A bare `user@realm!name=uuid` line with no key also works, because that is
 // exactly what Proxmox prints when the token is created.
+/** @param {string} text @returns {{token: string, host: string, error: string}} */
 function parseCredentials(text) {
   var out = { token: "", host: "", error: "" };
   var id = "";
@@ -71,6 +72,7 @@ function parseCredentials(text) {
 // your home directory with that VM), and a leading dash would become an ssh
 // option. None of these patterns can start with a dash, and none admits
 // whitespace, quotes, slashes or `@`.
+/** @param {unknown} value @returns {boolean} */
 function validAddress(value) {
   var s = String(value === undefined || value === null ? "" : value);
   if (s === "" || s.length > 253) return false;
@@ -82,6 +84,7 @@ function validAddress(value) {
 
 // An IP literal and nothing else: what a guest agent's interface list is
 // supposed to contain, and all of it that is used.
+/** @param {unknown} value @returns {boolean} */
 function ipLiteral(value) {
   var s = String(value || "");
   var v4 = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -97,6 +100,7 @@ function ipLiteral(value) {
 // a host. `http://` is refused rather than quietly upgraded: whoever wrote it
 // may have meant it, and rewriting the scheme would hide that the setting is
 // wrong. A path, a query or a `user@` part is refused for the same reason.
+/** @param {string} host @returns {string} */
 function hostError(host) {
   var h = String(host || "").trim().replace(/\s+/g, "");
   if (h === "") return "";
@@ -111,6 +115,7 @@ function hostError(host) {
 
 // Proxmox is https on 8006 unless told otherwise, and everyone writes the host
 // without either. Filling both in means `pve01.lan` is a valid setting.
+/** @param {string} host @returns {string} */
 function normalizeHost(host) {
   var h = String(host || "").trim();
   if (h === "") return "";
@@ -124,12 +129,14 @@ function normalizeHost(host) {
   return h;
 }
 
+/** @param {string} host @returns {string} */
 function apiBase(host) {
   return normalizeHost(host) + "/api2/json";
 }
 
 // The host with the scheme and port stripped — what you would hand to ssh.
 // Unlike hostLabel this keeps the domain, because this one has to resolve.
+/** @param {string} host @returns {string} */
 function hostAuthority(host) {
   return normalizeHost(host)
     .replace(/^https?:\/\//i, "")
@@ -143,6 +150,7 @@ function hostAuthority(host) {
 // Only a name gets shortened to its first label. An address has no
 // less-qualified form — trimming 10.0.20.2 at the first dot leaves "10", which
 // is not the name of anything.
+/** @param {string} host @returns {string} */
 function hostLabel(host) {
   var h = normalizeHost(host)
     .replace(/^https?:\/\//i, "")
@@ -155,15 +163,18 @@ function hostLabel(host) {
 
 // One call covers every node and every guest on the cluster, which is why the
 // poll is a single request however many nodes there are.
+/** @param {string} host @returns {string} */
 function clusterResourcesUrl(host) {
   return apiBase(host) + "/cluster/resources";
 }
 // Only fetched for the node whose detail view is open. The cluster call
 // already carries cpu/mem/disk, so this exists purely for what it adds: load
 // average, swap, IO delay, and the kernel and PVE versions.
+/** @param {string} host @param {string} node @returns {string} */
 function nodeStatusUrl(host, node) {
   return apiBase(host) + "/nodes/" + encodeURIComponent(node) + "/status";
 }
+/** @param {string} host @param {string} node @param {string} vtype @param {number|string} vmid @returns {string} */
 function guestStatusUrl(host, node, vtype, vmid) {
   return (
     apiBase(host) +
@@ -176,6 +187,7 @@ function guestStatusUrl(host, node, vtype, vmid) {
     "/status/current"
   );
 }
+/** @param {string} host @param {string} node @param {string} vtype @param {number|string} vmid @returns {string} */
 function guestConfigUrl(host, node, vtype, vmid) {
   return (
     apiBase(host) +
@@ -190,6 +202,7 @@ function guestConfigUrl(host, node, vtype, vmid) {
 }
 // The one endpoint that needs VM.Monitor rather than VM.Audit, which is why it
 // sits behind a setting that is off by default.
+/** @param {string} host @param {string} node @param {number|string} vmid @returns {string} */
 function agentInterfacesUrl(host, node, vmid) {
   return (
     apiBase(host) +
@@ -204,9 +217,11 @@ function agentInterfacesUrl(host, node, vmid) {
 // The web UI's deep link for one guest. Proxmox encodes the tree selection in
 // the fragment; everything after the type/vmid pair is positional state the UI
 // fills in itself.
+/** @param {string} host @param {string} vtype @param {number|string} vmid @returns {string} */
 function webUiGuestUrl(host, vtype, vmid) {
   return normalizeHost(host) + "/#v1:0:=" + vtype + "%2F" + vmid;
 }
+/** @param {string} host @param {string} node @returns {string} */
 function webUiNodeUrl(host, node) {
   return normalizeHost(host) + "/#v1:0:=node%2F" + encodeURIComponent(node);
 }
@@ -217,6 +232,7 @@ function webUiNodeUrl(host, node) {
 // actually going. The page is answered at the console prompt, so this is the
 // same string the user already typed once, and the Proxmox deep link stays the
 // answer for every guest that never had one.
+/** @param {string} host @param {Guest|null} guest @param {string} custom @returns {string} */
 function guestWebUrl(host, guest, custom) {
   var url = normalizeWebUrl(custom);
   if (url !== "") return url;
@@ -229,6 +245,7 @@ function guestWebUrl(host, guest, custom) {
 // is not http(s) is refused rather than guessed at: this string is passed to
 // omarchy-launch-browser, and `file://` or `javascript:` are not web pages
 // anyone meant to pin to a VM.
+/** @param {string} value @returns {string} */
 function normalizeWebUrl(value) {
   var url = String(value || "").trim();
   if (url === "") return "";
@@ -267,11 +284,13 @@ var MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 // A value inside a double-quoted curl config parameter. curl reads `\\` and
 // `\"` as escapes there, and a line break would end the line and start a new
 // option, so a path or host containing either cannot add options of its own.
+/** @param {string} value @returns {string} */
 function curlQuote(value) {
   return '"' + String(value).replace(/[\r\n]/g, "")
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
+/** @param {string} token @param {string} url @param {{caCert?: string}} [options] @returns {string} */
 function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -318,6 +337,7 @@ function curlConfig(token, url, options) {
 // An over-cap response therefore surfaces as a transport failure (63, or 23
 // when head closes the pipe first) rather than as truncated JSON that might
 // still parse.
+/** @returns {string[]} */
 function curlGet() {
   return [
     "bash", "-c",
@@ -328,6 +348,7 @@ function curlGet() {
 // Splits the trailing status line off, then unwraps Proxmox's {data: …}.
 // Returns one uniform shape so callers never branch on transport failure
 // versus HTTP failure versus application failure.
+/** @param {string} text @returns {ApiResponse} */
 function parseResponse(text) {
   var raw = String(text || "");
   var status = 0;
@@ -409,6 +430,7 @@ function parseResponse(text) {
 // Everything the panel wants out of a guest's config, normalized across the
 // two guest types. Proxmox reports the same idea under different keys for LXC
 // and QEMU, and the panel should not have to know which it is looking at.
+/** @param {string} vtype @param {Record<string, any>|null} raw @returns {GuestConfig} */
 function readConfig(vtype, raw) {
   var config = raw || {};
   var ostype = String(config.ostype || "");
@@ -447,9 +469,11 @@ function readConfig(vtype, raw) {
   return out;
 }
 
+/** @param {string} vtype @param {string} ostype @returns {string} */
 function osLabel(vtype, ostype) {
   var t = String(ostype || "");
   if (t === "") return vtype === "lxc" ? "container" : "vm";
+  /** @type {Record<string, string>} */
   var windows = {
     win11: "Windows 11",
     win10: "Windows 10",
@@ -471,6 +495,7 @@ function osLabel(vtype, ostype) {
 
 // First routable address the agent reports. Loopback and link-local are
 // skipped because neither is somewhere you can open a session to.
+/** @param {any} raw @returns {string} */
 function readAgentAddress(raw) {
   var interfaces = raw && Array.isArray(raw.result) ? raw.result : [];
   for (var i = 0; i < interfaces.length; i++) {
@@ -503,7 +528,9 @@ function readAgentAddress(raw) {
 // the first time it has to ask, in the same `key = value` style as the token
 // file. One vmid per line is enough — Proxmox enforces cluster-wide unique
 // vmids, so there is no need to also key on node or guest type.
+/** @param {string} text @returns {Record<string, string>} */
 function parseAddressStore(text) {
+  /** @type {Record<string, string>} */
   var out = {};
   var lines = String(text || "").split("\n");
   for (var i = 0; i < lines.length; i++) {
@@ -524,6 +551,7 @@ function parseAddressStore(text) {
 // A source holding something that is not an address is skipped, not used:
 // the agent's answer comes from inside the guest, and the stored and
 // configured ones are files anyone could have edited by hand.
+/** @param {{vmid: number|string, name?: string}} guest @param {GuestConfig|null} config @param {string} agentAddress @param {Record<string, string>|null} overrides @param {Record<string, string>|null} stored @returns {{address: string, known: boolean}} */
 function resolveAddress(guest, config, agentAddress, overrides, stored) {
   var vmid = String(guest.vmid);
   var candidates = [
@@ -566,6 +594,7 @@ var DEFAULT_RDP_CONSOLE_USER =
 // single-node setups reach Proxmox by address and have no DNS entry for
 // `pve` at all, which makes the default container console fail with a name
 // lookup error rather than anything that points at the cause.
+/** @param {string} template @param {Record<string, unknown>} values @returns {string} */
 function renderCommand(template, values) {
   return String(template || "").replace(
     /\{(vmid|name|node|host|address|nodeUser|guestUser|rdpUser)\}/g,
@@ -579,6 +608,7 @@ function renderCommand(template, values) {
 }
 
 // Single-quote for POSIX shells, closing and reopening around embedded quotes.
+/** @param {unknown} value @returns {string} */
 function shellQuote(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }

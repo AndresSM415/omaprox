@@ -1,0 +1,16 @@
+{
+  // Type-checks the plugin's JavaScript in place: nothing is compiled, and the
+  // files that ship are exactly the files that are checked.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    // Qt's JavaScript engine is roughly ES2017, so only those built-ins are
+    // assumed. Syntax it cannot parse (object spread) is caught by check-qml.mjs.
+    "target": "ES2017",
+    "lib": ["ES2017"],
+    "types": [],
+    "skipLibCheck": true
+  }
+}

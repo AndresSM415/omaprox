@@ -1,0 +1,148 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load, plain } from "./load.mjs";
+
+const Api = load("Api.js");
+
+test("credentials: the line Proxmox prints, on its own", () => {
+  const c = Api.parseCredentials("root@pam!omaprox=0f2c-11\n");
+  assert.equal(c.token, "root@pam!omaprox=0f2c-11");
+  assert.equal(c.error, "");
+});
+
+test("credentials: key = value forms, quotes, comments and a pasted prefix", () => {
+  const c = Api.parseCredentials([
+    "# comment",
+    "host = 'pve01.lan'",
+    "token: PVEAPIToken=user@pve!t=abc",
+  ].join("\n"));
+  assert.equal(c.host, "pve01.lan");
+  assert.equal(c.token, "user@pve!t=abc");
+});
+
+test("credentials: id and secret on separate lines are joined", () => {
+  const c = Api.parseCredentials("tokenid = root@pam!x\nsecret = s3cret");
+  assert.equal(c.token, "root@pam!x=s3cret");
+});
+
+test("credentials: a token without its !name part is reported", () => {
+  assert.match(Api.parseCredentials("token = root@pam=abc").error, /!name/);
+});
+
+test("host: scheme and port are filled in, an explicit one is kept", () => {
+  assert.equal(Api.normalizeHost("pve01.lan"), "https://pve01.lan:8006");
+  assert.equal(Api.normalizeHost("https://pve01.lan:443/"), "https://pve01.lan:443");
+  assert.equal(Api.normalizeHost("[fd00::1]"), "https://[fd00::1]:8006");
+  assert.equal(Api.hostAuthority("https://pve01.lan:8006"), "pve01.lan");
+});
+
+test("host label: a name is shortened to its first label, an address never is", () => {
+  assert.equal(Api.hostLabel("pve01.home.lan"), "pve01");
+  assert.equal(Api.hostLabel("10.0.20.2"), "10.0.20.2");
+});
+
+test("hostError: only plainly-a-host HTTPS hosts are usable", () => {
+  for (const ok of ["pve01.lan", "10.0.0.1:8006", "https://pve01.lan:8006/", "https://[fd00::1]:8006", ""])
+    assert.equal(Api.hostError(ok), "", ok);
+  for (const bad of ["http://pve01.lan", "ftp://x", "pve.lan/api2", "user@pve.lan", "https://a@b", "pve.lan?x=1"])
+    assert.notEqual(Api.hostError(bad), "", bad);
+});
+
+test("validAddress: hostnames and IP literals, never options, lines or markup", () => {
+  for (const ok of ["pve01.lan", "10.0.0.5", "10.0.0.5:3390", "win_11", "fd00::5", "[fd00::5]:3389"])
+    assert.equal(Api.validAddress(ok), true, ok);
+  for (const bad of ["", "-oProxyCommand=sh", "10.0.0.5\n/drive:home,/home/u", "<img src=x>", "a b", "a@b", "a/b", "a'b", ".lan"])
+    assert.equal(Api.validAddress(bad), false, JSON.stringify(bad));
+});
+
+test("ipLiteral: in-range IPv4 and IPv6 only", () => {
+  assert.equal(Api.ipLiteral("192.168.1.9"), true);
+  assert.equal(Api.ipLiteral("fd00::12"), true);
+  assert.equal(Api.ipLiteral("999.1.1.1"), false);
+  assert.equal(Api.ipLiteral("pve01.lan"), false);
+});
+
+const agent = (...ips) => ({ result: [
+  { name: "lo", "ip-addresses": [{ "ip-address": "127.0.0.1" }] },
+  { name: "eth0", "ip-addresses": ips.map((ip) => ({ "ip-address": ip })) },
+] });
+
+test("agent address: first routable IP literal; loopback, link-local and junk skipped", () => {
+  assert.equal(Api.readAgentAddress(agent("169.254.1.1", "fe80::1", "10.0.0.8")), "10.0.0.8");
+  assert.equal(Api.readAgentAddress(agent("10.0.0.7\n/drive:home,/home/u", "10.0.0.9")), "10.0.0.9");
+  assert.equal(Api.readAgentAddress(agent("-oProxyCommand=x", "<b>x</b>")), "");
+  assert.equal(Api.readAgentAddress(null), "");
+});
+
+test("resolveAddress: override, config, agent, stored, then the name; invalid sources skipped", () => {
+  const g = { vmid: 101, name: "win11" };
+  const cfg = { address: "10.0.0.2" };
+  assert.deepEqual(plain(Api.resolveAddress(g, cfg, "10.0.0.3", { 101: "10.0.0.1" }, {})), { address: "10.0.0.1", known: true });
+  assert.deepEqual(plain(Api.resolveAddress(g, cfg, "10.0.0.3", {}, {})), { address: "10.0.0.2", known: true });
+  assert.deepEqual(plain(Api.resolveAddress(g, null, "10.0.0.3", {}, { 101: "10.0.0.4" })), { address: "10.0.0.3", known: true });
+  assert.deepEqual(plain(Api.resolveAddress(g, null, "", null, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true });
+  assert.deepEqual(plain(Api.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { 101: "-o" })), { address: "win11", known: false });
+});
+
+test("URLs: node names are encoded, deep links point at the right guest", () => {
+  assert.equal(Api.nodeStatusUrl("pve", "a/b"), "https://pve:8006/api2/json/nodes/a%2Fb/status");
+  assert.equal(Api.guestStatusUrl("pve", "n1", "qemu", 101), "https://pve:8006/api2/json/nodes/n1/qemu/101/status/current");
+  assert.equal(Api.webUiGuestUrl("pve", "lxc", 102), "https://pve:8006/#v1:0:=lxc%2F102");
+});
+
+test("web pages: host:port is a destination, other schemes are refused", () => {
+  assert.equal(Api.normalizeWebUrl("nas.lan:5000"), "https://nas.lan:5000");
+  assert.equal(Api.normalizeWebUrl("http://router.lan"), "http://router.lan");
+  assert.equal(Api.normalizeWebUrl("javascript:alert(1)"), "");
+  assert.equal(Api.normalizeWebUrl("file:///etc/passwd"), "");
+  assert.equal(Api.normalizeWebUrl("-"), "");
+  assert.equal(Api.guestWebUrl("pve", { type: "qemu", vmid: 5 }, ""), "https://pve:8006/#v1:0:=qemu%2F5");
+});
+
+test("curl config: HTTPS only, always verified, values quoted", () => {
+  const cfg = Api.curlConfig('u@pam!t=1"x', 'https://pve:8006/a"\nb', { caCert: "/ca dir/c\"a.pem" });
+  assert.match(cfg, /^proto = "=https"$/m);
+  assert.doesNotMatch(cfg, /insecure/);
+  assert.match(cfg, /^cacert = "\/ca dir\/c\\"a\.pem"$/m);
+  assert.match(cfg, /^header = "Authorization: PVEAPIToken=u@pam!t=1\\"x"$/m);
+  // The line break in the URL is dropped, so it cannot start an option of its own.
+  assert.match(cfg, /^url = "https:\/\/pve:8006\/a\\"b"$/m);
+  assert.doesNotMatch(Api.curlConfig("t", "https://x", {}), /^cacert/m);
+});
+
+test("curl command: -q comes first, so ~/.curlrc is never read", () => {
+  const [shell, flag, script] = Api.curlGet();
+  assert.equal(shell, "bash");
+  assert.equal(flag, "-c");
+  assert.match(script, /^set -o pipefail; curl -q -K - \| head -c \d+$/);
+});
+
+test("responses: data, auth failures, errors and garbage all come back in one shape", () => {
+  assert.deepEqual(plain(Api.parseResponse('{"data":[1]}\n200')), { ok: true, auth: false, status: 200, data: [1], error: "" });
+  assert.equal(Api.parseResponse("\n401").auth, true);
+  assert.match(Api.parseResponse("\n403").error, /permission/);
+  assert.equal(Api.parseResponse('{"errors":{"vmid":"bad"}}\n400').error, "vmid: bad");
+  assert.equal(Api.parseResponse("<html>\n502").error, "HTTP 502");
+  assert.equal(Api.parseResponse("not json").error, "unparseable response");
+});
+
+test("config: Windows only for w* QEMU ostypes; a container's static address", () => {
+  assert.equal(Api.readConfig("qemu", { ostype: "win11" }).windows, true);
+  assert.equal(Api.readConfig("qemu", { ostype: "l26" }).windows, false);
+  assert.equal(Api.readConfig("lxc", { ostype: "win11" }).windows, false);
+  assert.equal(Api.readConfig("lxc", { net0: "name=eth0,bridge=vmbr0,ip=10.0.0.20/24,gw=10.0.0.1" }).address, "10.0.0.20");
+  assert.equal(Api.readConfig("lxc", { net0: "name=eth0,ip=dhcp" }).address, "");
+  assert.equal(Api.readConfig("qemu", { agent: "enabled=1,fstrim_cloned_disks=1" }).agent, true);
+  assert.equal(Api.osLabel("qemu", "win10"), "Windows 10");
+  assert.equal(Api.osLabel("lxc", "debian"), "Debian");
+});
+
+test("address store: vmid = address lines, comments and junk ignored", () => {
+  assert.deepEqual(plain(Api.parseAddressStore("# x\n101 = 10.0.0.5\nnot a line\n102=host.lan\n")), { 101: "10.0.0.5", 102: "host.lan" });
+});
+
+test("command templates: every value is shell-quoted, unknown placeholders kept", () => {
+  const out = Api.renderCommand("ssh {guestUser}@{address} {nope} {name}", { guestUser: "root", address: "10.0.0.5", name: "; rm -rf ~" });
+  assert.equal(out, "ssh 'root'@'10.0.0.5' {nope} '; rm -rf ~'");
+  assert.equal(Api.shellQuote("it's"), "'it'\\''s'");
+});

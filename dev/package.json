@@ -1,0 +1,17 @@
+{
+  "name": "omaprox-dev",
+  "private": true,
+  "description": "Development checks for Omaprox. Nothing in this folder is part of the plugin or runs inside the shell.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.api.json && tsc -p tsconfig.model.json",
+    "check:qml": "node check-qml.mjs",
+    "check:sh": "for f in ../bin/*; do bash -n \"$f\" || exit 1; done",
+    "test": "node --test",
+    "check": "npm run typecheck && npm run check:qml && npm run check:sh && npm test"
+  },
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "typescript": "7.0.2"
+  }
+}

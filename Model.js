@@ -19,6 +19,7 @@
 var UNITS = ["B", "K", "M", "G", "T", "P"]
 
 // Compact, for the right edge of a list row where the column is 60px wide.
+/** @param {unknown} bytes @returns {string} */
 function shortBytes(bytes) {
   var n = Number(bytes)
   if (!isFinite(n) || n <= 0) return "0"
@@ -28,6 +29,7 @@ function shortBytes(bytes) {
 }
 
 // Spelled out, for the detail view where there is room to be unambiguous.
+/** @param {unknown} bytes @returns {string} */
 function formatBytes(bytes) {
   var n = Number(bytes)
   if (!isFinite(n) || n <= 0) return "0 B"
@@ -37,12 +39,14 @@ function formatBytes(bytes) {
   return (n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)) + " " + units[i]
 }
 
+/** @param {unknown} bytesPerSecond @returns {string} */
 function formatRate(bytesPerSecond) {
   var n = Number(bytesPerSecond)
   if (!isFinite(n) || n <= 0) return "0 B/s"
   return formatBytes(n) + "/s"
 }
 
+/** @param {unknown} fraction @returns {string} */
 function formatPercent(fraction) {
   var n = Number(fraction)
   if (!isFinite(n) || n < 0) return "—"
@@ -55,6 +59,7 @@ function formatPercent(fraction) {
 
 // Coarse on purpose. An uptime list is scanned, not read: "12d" carries what
 // matters in a third of the width of "12 days, 4 hours".
+/** @param {unknown} seconds @returns {string} */
 function formatUptime(seconds) {
   var s = Math.max(0, Math.floor(Number(seconds) || 0))
   if (s <= 0) return ""
@@ -69,6 +74,7 @@ function formatUptime(seconds) {
 }
 
 // The long form, for the one row in the detail view that has space for it.
+/** @param {unknown} seconds @returns {string} */
 function formatUptimeLong(seconds) {
   var s = Math.max(0, Math.floor(Number(seconds) || 0))
   if (s <= 0) return "—"
@@ -89,6 +95,7 @@ function formatUptimeLong(seconds) {
 // Escapes rather than literal characters, and every codepoint checked against
 // the shipped Nerd Font's charset first: a glyph the family lacks renders as a
 // tofu box or, worse, as an unrelated character that looks deliberate.
+/** @param {string} kind @returns {string} */
 function glyphFor(kind) {
   switch (kind) {
   case "lxc":      return ""  // box
@@ -131,6 +138,7 @@ var PAUSED = "paused"
 // A container's figure comes from its cgroup and is always real. A VM sitting
 // at exactly its ceiling is reporting nothing, and a VM genuinely at 99.9% is
 // indistinguishable from it anyway.
+/** @param {{type: string, mem: number, maxmem: number}} guest @returns {boolean} */
 function memoryReported(guest) {
   if (guest.type !== "qemu") return true
   if (!(guest.maxmem > 0)) return false
@@ -143,6 +151,7 @@ function memoryReported(guest) {
 // clear of the threshold.
 var ALARM_CLEAR_BAND = 0.06
 
+/** @param {Guest} guest @param {GuestConfig|null} config @param {Thresholds} thresholds @param {boolean} prevAlarming @returns {Health} */
 function guestHealth(guest, config, thresholds, prevAlarming) {
   var status = String(guest.status || "")
   var locked = String(guest.lock || "")
@@ -201,6 +210,7 @@ function guestHealth(guest, config, thresholds, prevAlarming) {
   return health
 }
 
+/** @param {PveNode} node @param {Thresholds} thresholds @param {boolean} [prevAlarming] @returns {{alarming: boolean, reason: string}} */
 function nodeHealth(node, thresholds, prevAlarming) {
   var memFraction = node.maxmem > 0 ? node.mem / node.maxmem : 0
   if (String(node.status || "") !== "online")
@@ -215,12 +225,14 @@ function nodeHealth(node, thresholds, prevAlarming) {
 
 // ---------------------------------------------------------------- normalizing
 
+/** @param {{node?: string, type?: string, vmid?: number|string}} guest @returns {string} */
 function guestKey(guest) {
   return String(guest.node || "") + "/" + String(guest.type || "") + "/" + String(guest.vmid || "")
 }
 
 // /cluster/resources answers with nodes and guests in one array. Splitting it
 // here means the panel never sees a raw Proxmox record.
+/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[]}} */
 function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
   var guests = []
@@ -281,6 +293,7 @@ function splitResources(raw, options) {
 
 // ---------------------------------------------------------------- guest rows
 
+/** @param {Guest} guest @param {ModelState} state @returns {Row} */
 function guestRow(guest, state) {
   var config = state.configs[guestKey(guest)] || null
   var health = guestHealth(guest, config, state.thresholds,
@@ -328,6 +341,7 @@ function guestRow(guest, state) {
   }
 }
 
+/** @param {PveNode} node @param {ModelState} state @returns {Row} */
 function nodeRow(node, state) {
   var health = nodeHealth(node, state.thresholds)
   var cpuFraction = node.cpu
@@ -358,6 +372,7 @@ function nodeRow(node, state) {
 // Amber before red, so a meter that is filling up reads differently from one
 // that has arrived. The warn point sits below the alarm point rather than at
 // an unrelated round number, so the two always move together.
+/** @param {unknown} fraction @param {number} alarmAt @returns {string} */
 function levelFor(fraction, alarmAt) {
   var n = Number(fraction)
   if (!isFinite(n) || n < 0) return "ok"
@@ -370,8 +385,10 @@ function levelFor(fraction, alarmAt) {
 // alarming guests clear only through the hysteresis band. Called once per
 // poll by the service; the panel reads the same memo while shaping rows so
 // the two can never disagree.
+/** @param {ModelState} state @returns {Record<string, boolean>} */
 function updateAlarmMemo(state) {
   var prev = state.alarmMemo || {}
+  /** @type {Record<string, boolean>} */
   var next = {}
   var i
 
@@ -394,6 +411,7 @@ function updateAlarmMemo(state) {
 
 // Section headers are carried on the first row of each group rather than
 // existing as rows of their own, so the cursor can never land on one.
+/** @param {RowGroup[]} groups @returns {Row[]} */
 function flatten(groups) {
   var rows = []
   for (var g = 0; g < groups.length; g++) {
@@ -412,12 +430,17 @@ function flatten(groups) {
 
 // ---------------------------------------------------------------- overview
 
+/** @param {ModelState} state @returns {Row[]} */
 function buildOverview(state) {
+  /** @type {RowGroup[]} */
   var groups = []
   var i
 
+  /** @type {Row[]} */
   var containers = []
+  /** @type {Row[]} */
   var machines = []
+  /** @type {Row[]} */
   var attention = []
 
   for (i = 0; i < state.guests.length; i++) {
@@ -434,6 +457,7 @@ function buildOverview(state) {
     else machines.push(row)
   }
 
+  /** @type {Row[]} */
   var nodeRows = []
   for (i = 0; i < state.nodes.length; i++) {
     var node = nodeRow(state.nodes[i], state)
@@ -465,7 +489,9 @@ function buildOverview(state) {
   return flatten(groups)
 }
 
+/** @template T @param {T} source @returns {T} */
 function shallowCopy(source) {
+  /** @type {any} */
   var out = {}
   for (var key in source) out[key] = source[key]
   return out
@@ -477,6 +503,7 @@ function shallowCopy(source) {
 // and from the cluster-wide record until then. Both carry cpu/mem/disk, so the
 // panel shows real figures immediately and simply gains swap, cores and
 // traffic a moment later instead of opening empty.
+/** @param {ModelState} state @returns {Row[]} */
 function buildGuestView(state) {
   var guest = state.selectedGuest
   if (!guest) return flatten([{ title: "", rows: [{ kind: "note", key: "gone", name: "That guest is no longer on the cluster", selectable: false }] }])
@@ -487,7 +514,9 @@ function buildGuestView(state) {
   var detailed = status || {}
   var running = String(detailed.status || guest.status) === RUNNING
 
+  /** @type {RowGroup[]} */
   var groups = []
+  /** @type {Row[]} */
   var meters = []
 
   var cpuFraction = Number(detailed.cpu !== undefined ? detailed.cpu : guest.cpu) || 0
@@ -564,6 +593,7 @@ function buildGuestView(state) {
 
   groups.push({ title: "RESOURCES", rows: meters })
 
+  /** @type {Row[]} */
   var traffic = []
   var netin = Number(detailed.netin !== undefined ? detailed.netin : guest.netin) || 0
   var netout = Number(detailed.netout !== undefined ? detailed.netout : guest.netout) || 0
@@ -580,6 +610,7 @@ function buildGuestView(state) {
   }
   groups.push({ title: "TRAFFIC  ·  SINCE BOOT", rows: traffic })
 
+  /** @type {Row[]} */
   var facts = []
   var uptime = Number(detailed.uptime !== undefined ? detailed.uptime : guest.uptime) || 0
   facts.push({ kind: "kv", key: key + "/uptime", title: "Uptime",
@@ -631,11 +662,13 @@ function buildGuestView(state) {
 // A node's detail is built from the cluster-wide record alone: the one call
 // already carries cpu, memory, disk and uptime for every node, so nothing
 // extra has to be fetched to fill this screen.
+/** @param {ModelState} state @returns {Row[]} */
 function buildNodeView(state) {
   var node = state.selectedNode
   if (!node)
     return flatten([{ title: "", rows: [{ kind: "note", key: "gone", name: "That node is no longer on the cluster", selectable: false }] }])
 
+  /** @type {Row[]} */
   var meters = []
   var cpuFraction = node.cpu
   meters.push({
@@ -685,6 +718,7 @@ function buildNodeView(state) {
 
   var groups = [{ title: "RESOURCES", rows: meters }]
 
+  /** @type {Row[]} */
   var load = []
   // Load average against core count is the reading that says whether a node is
   // actually oversubscribed — 4.0 is idle on 12 cores and drowning on 2.
@@ -704,6 +738,7 @@ function buildNodeView(state) {
   }
   if (load.length) groups.push({ title: "LOAD", rows: load })
 
+  /** @type {Row[]} */
   var facts = []
   facts.push({ kind: "kv", key: "node/" + node.name + "/uptime", title: "Uptime",
     value: formatUptimeLong(node.uptime), selectable: true })
@@ -742,6 +777,7 @@ function buildNodeView(state) {
 
 // ---------------------------------------------------------------- search
 
+/** @param {Row} row @param {string} [filter] @returns {boolean} */
 function matchesFilter(row, filter) {
   if (!filter) return true
   var needle = String(filter).toLowerCase()
@@ -752,7 +788,9 @@ function matchesFilter(row, filter) {
     || String(row.vtype || "").toLowerCase().indexOf(needle) >= 0
 }
 
+/** @param {ModelState} state @returns {Row[]} */
 function buildSearch(state) {
+  /** @type {Row[]} */
   var matched = []
   for (var i = 0; i < state.guests.length; i++) {
     var row = guestRow(state.guests[i], state)
@@ -770,6 +808,7 @@ function buildSearch(state) {
 
 // ---------------------------------------------------------------- entry point
 
+/** @param {ModelState} state @returns {Row[]} */
 function buildRows(state) {
   if (state.filter) return buildSearch(state)
   if (state.selectedGuest) return buildGuestView(state)
@@ -778,6 +817,7 @@ function buildRows(state) {
 }
 
 // How many guests are running, for the bar icon's count.
+/** @param {Guest[]} guests @returns {number} */
 function runningCount(guests) {
   var n = 0
   for (var i = 0; i < guests.length; i++) if (guests[i].status === RUNNING) n++
@@ -785,6 +825,7 @@ function runningCount(guests) {
 }
 
 // How many things are wrong, for the bar icon's badge and the hero pill.
+/** @param {ModelState} state @returns {number} */
 function alarmCount(state) {
   var n = 0
   var i
@@ -802,6 +843,7 @@ function alarmCount(state) {
 
 // "9 up · 2 down · 1 paused", skipping whatever is zero so a healthy cluster
 // says "12 up" rather than padding the line with three zeroes.
+/** @param {Guest[]} guests @returns {string} */
 function clusterSummary(guests) {
   var up = 0, down = 0, other = 0
   for (var i = 0; i < guests.length; i++) {
@@ -819,6 +861,7 @@ function clusterSummary(guests) {
 }
 
 // Section boundaries, for jumps across a long list.
+/** @param {Row[]} rows @returns {number[]} */
 function sectionStarts(rows) {
   var starts = []
   for (var i = 0; i < rows.length; i++) if (rows[i].sectionTitle !== "") starts.push(i)

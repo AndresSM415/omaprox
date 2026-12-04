@@ -1,0 +1,145 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load, plain } from "./load.mjs";
+
+const Model = load("Model.js");
+
+const thresholds = { memWarn: 0.9, memClear: 0.84 };
+
+function guest(over) {
+  return Object.assign({
+    vmid: 100, name: "g", node: "pve", type: "lxc", status: "running", lock: "",
+    hastate: "", template: false, cpu: 0.05, maxcpu: 2, mem: 1e9, maxmem: 4e9,
+    disk: 1e9, maxdisk: 8e9, uptime: 3600, netin: 0, netout: 0,
+  }, over);
+}
+
+function node(over) {
+  return Object.assign({
+    kind: "node", name: "pve", status: "online", cpu: 0.1, maxcpu: 8,
+    mem: 8e9, maxmem: 32e9, disk: 1e10, maxdisk: 1e11, uptime: 86400,
+  }, over);
+}
+
+function state(over) {
+  return Object.assign({ guests: [], nodes: [], configs: {}, thresholds, alarmMemo: {}, filter: "" }, over);
+}
+
+test("formatting: compact and long forms", () => {
+  assert.equal(Model.shortBytes(0), "0");
+  assert.equal(Model.shortBytes(1536), "1.5K");
+  assert.equal(Model.formatBytes(10 * 1024 ** 3), "10.0 GB");
+  assert.equal(Model.formatPercent(0), "0%");
+  assert.equal(Model.formatPercent(0.051), "5.1%");
+  assert.equal(Model.formatPercent(0.5), "50%");
+  assert.equal(Model.formatPercent(-1), "—");
+  assert.equal(Model.formatUptime(42 * 86400), "42d");
+  assert.equal(Model.formatUptime(3 * 3600 + 120), "3h 2m");
+  assert.equal(Model.formatUptimeLong(0), "—");
+  assert.equal(Model.formatUptimeLong(86400 + 60), "1d 1m");
+});
+
+test("memory: a VM sitting at its ceiling has no balloon driver, so it reports nothing", () => {
+  assert.equal(Model.memoryReported({ type: "lxc", mem: 4, maxmem: 4 }), true);
+  assert.equal(Model.memoryReported({ type: "qemu", mem: 4e9, maxmem: 4e9 }), false);
+  assert.equal(Model.memoryReported({ type: "qemu", mem: 2e9, maxmem: 4e9 }), true);
+  assert.equal(Model.memoryReported({ type: "qemu", mem: 0, maxmem: 0 }), false);
+});
+
+test("health: running, HA error, memory pressure, stopped with autostart", () => {
+  assert.equal(Model.guestHealth(guest(), null, thresholds, false).alarming, false);
+  assert.equal(Model.guestHealth(guest({ hastate: "error" }), null, thresholds, false).reason, "HA error");
+  const full = Model.guestHealth(guest({ mem: 3.8e9 }), null, thresholds, false);
+  assert.equal(full.alarming, true);
+  assert.match(full.reason, /memory/);
+  assert.equal(Model.guestHealth(guest({ type: "qemu", mem: 4e9 }), null, thresholds, false).alarming, false,
+    "a VM without a balloon driver must not alarm");
+  assert.equal(Model.guestHealth(guest({ status: "stopped" }), { onboot: true }, thresholds, false).reason, "stopped, autostart on");
+  assert.equal(Model.guestHealth(guest({ status: "stopped" }), { onboot: false }, thresholds, false).alarming, false);
+});
+
+test("health: an alarming guest clears only below the hysteresis band", () => {
+  const hovering = guest({ mem: 3.5e9 }); // 87.5%: under the warn line, over the clear line
+  assert.equal(Model.guestHealth(hovering, null, thresholds, false).alarming, false);
+  assert.equal(Model.guestHealth(hovering, null, thresholds, true).alarming, true);
+});
+
+test("nodes: offline or out of memory is an alarm", () => {
+  assert.equal(Model.nodeHealth(node(), thresholds).alarming, false);
+  assert.equal(Model.nodeHealth(node({ status: "offline" }), thresholds).reason, "node is offline");
+  assert.equal(Model.nodeHealth(node({ mem: 31e9 }), thresholds).alarming, true);
+});
+
+test("splitResources: nodes and guests apart, templates hidden unless asked, sorted", () => {
+  const raw = [
+    { type: "qemu", vmid: 201, name: "b", node: "pve", status: "running" },
+    { type: "node", node: "pve2", status: "online" },
+    { type: "lxc", vmid: 102, name: "a", node: "pve", status: "stopped" },
+    { type: "qemu", vmid: 900, name: "tpl", node: "pve", template: 1 },
+    { type: "storage", storage: "local" },
+    { type: "node", node: "pve1", status: "online" },
+  ];
+  const split = Model.splitResources(raw, { showTemplates: false });
+  assert.deepEqual(plain(split.nodes.map((n) => n.name)), ["pve1", "pve2"]);
+  assert.deepEqual(plain(split.guests.map((g) => g.vmid)), [102, 201]);
+  assert.equal(Model.splitResources(raw, { showTemplates: true }).guests.length, 3);
+  assert.equal(Model.splitResources(null, {}).guests.length, 0);
+});
+
+test("overview: sections in order, headers on first rows only, contiguous indexes", () => {
+  const s = state({
+    guests: [guest({ vmid: 101 }), guest({ vmid: 102, type: "qemu", name: "vm" })],
+    nodes: [node()],
+  });
+  const rows = Model.buildRows(s);
+  assert.deepEqual(plain(rows.map((r) => r.sectionTitle).filter((t) => t !== "")),
+    ["NODES", "CONTAINERS  ·  1", "VIRTUAL MACHINES  ·  1"]);
+  assert.deepEqual(plain(rows.map((r) => r.index)), [...Array(rows.length).keys()]);
+  assert.deepEqual(plain(Model.sectionStarts(rows)), [0, 1, 2]);
+});
+
+test("overview: an alarming guest is listed under NEEDS ATTENTION as a copy", () => {
+  const s = state({ guests: [guest({ vmid: 101, mem: 3.9e9 })], nodes: [node()] });
+  const rows = Model.buildRows(s);
+  assert.equal(rows[0].sectionTitle, "NEEDS ATTENTION");
+  assert.equal(rows[0].key, "alert/pve/lxc/101");
+  assert.equal(rows[0].trailing, "pve");
+  const listed = rows.find((r) => r.key === "pve/lxc/101");
+  assert.notEqual(listed.trailing, "pve", "editing the alert copy must not change the listed row");
+  assert.equal(Model.alarmCount(s), 1);
+  assert.deepEqual(plain(Model.updateAlarmMemo(s)), { "pve/lxc/101": true });
+});
+
+test("overview: an empty cluster says so", () => {
+  const rows = Model.buildRows(state({ emptyMessage: "No guests on this cluster" }));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "note");
+});
+
+test("search: matches name, vmid and node; says when nothing matches", () => {
+  const s = state({ guests: [guest({ vmid: 101, name: "frigate" }), guest({ vmid: 205, name: "backups" })] });
+  assert.deepEqual(plain(Model.buildRows(Object.assign({}, s, { filter: "fri" })).map((r) => r.vmid)), [101]);
+  assert.deepEqual(plain(Model.buildRows(Object.assign({}, s, { filter: "205" })).map((r) => r.vmid)), [205]);
+  const none = Model.buildRows(Object.assign({}, s, { filter: "zzz" }));
+  assert.equal(none[0].key, "no-match");
+});
+
+test("guest view: a VM's empty disk is shown as allocation, the address says where it came from", () => {
+  const vm = guest({ vmid: 204, type: "qemu", disk: 0, maxdisk: 64e9 });
+  const rows = Model.buildRows(state({ guests: [vm], selectedGuest: vm, consoleAddress: "10.0.0.5", addressPinned: true }));
+  const disk = rows.find((r) => r.key === "pve/qemu/204/disk");
+  assert.equal(disk.kind, "kv");
+  assert.match(disk.value, /allocated/);
+  assert.equal(rows.find((r) => r.key === "pve/qemu/204/addr").value, "10.0.0.5  ·  set at the prompt");
+});
+
+test("guest view: a guest that disappeared says so", () => {
+  const rows = Model.buildGuestView(state({ selectedGuest: null }));
+  assert.equal(rows[0].key, "gone");
+});
+
+test("summary line: zero counts are left out", () => {
+  assert.equal(Model.clusterSummary([guest(), guest(), guest({ status: "stopped" })]), "2 up  ·  1 down");
+  assert.equal(Model.clusterSummary([]), "No guests");
+  assert.equal(Model.runningCount([guest(), guest({ status: "stopped" })]), 1);
+});

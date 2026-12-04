@@ -86,6 +86,37 @@ Things that cost time here, recorded so they do not cost it twice:
   retries, so a plugin enabled before its config directory existed watches
   nothing forever. Create the directory first.
 
+## Checks
+
+```bash
+cd dev && npm ci && npm run check
+```
+
+CI runs the same on every push (`.github/workflows/checks.yml`). Everything
+lives in `dev/`: nothing there is part of the plugin or runs inside the shell,
+and the plugin itself is still the checkout, with nothing built.
+
+- **`npm run typecheck`** — TypeScript checks `Api.js` and `Model.js` in place,
+  strict, from their JSDoc annotations. The shapes they pass around (guests,
+  nodes, configs, rows) are declared once in `dev/types.d.ts`. Each file is
+  its own program because QML imports each on its own, and `lib` is ES2017,
+  roughly Qt's engine, so an API it lacks (`.flat()`) is an error.
+- **`npm run check:qml`** — every `Api.x` / `Model.x` the QML uses must exist,
+  and both files must parse as ES2017 scripts. The first is how the copy key
+  called a removed `Api.consoleAddress` unnoticed from 0.3.0 to 0.3.4; run it
+  against that tree (`node check-qml.mjs <dir>`) and it names the line. The
+  second is Qt's parser: object spread stops a file loading at all (measured
+  on 6.11 and 6.12), and `import`/`export` would make it a module.
+- **`npm run check:sh`** — `bash -n` on the helpers in `bin/`.
+- **`npm test`** — `node --test` over `dev/test/`. `load.mjs` runs each file in
+  its own context, the way QML does.
+
+Why not TypeScript proper: QML cannot be TypeScript, so it would reach only
+these two files, and Omarchy's loader runs the repository as it is, so the
+compiled `.js` would have to be committed beside the `.ts` — what ships would
+not be what was reviewed. JSDoc plus `checkJs` gets the type checking without
+either cost.
+
 ## Marketplace
 
 Listed via [omarchyplugins.com](https://omarchyplugins.com). Conformance:
