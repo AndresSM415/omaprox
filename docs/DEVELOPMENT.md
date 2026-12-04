@@ -1,23 +1,30 @@
 # Omaprox — development notes
 
-## Next release backlog
+## Security hardening log
 
-From the full security re-scan of 2026-08-17 (nothing here is exploitable
-as-is; optional hardening):
+The 2026-08-17 re-scan backlog is closed, and the marketplace review of 0.3.3
+and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
 
-- **`Text` elements default to `AutoText`.** API-derived strings that look
-  like HTML (a guest named `<b>pwned</b>`, an error message) render styled
-  in the panel. Cosmetic spoofing only — no code execution. Set
-  `textFormat: Text.PlainText` on the row/error/name texts.
-- **Warn on world-readable token file.** The README says `chmod 600` but
-  the plugin never checks. Stat `credentialsPath` and surface a warning in
-  the setup/error area when the file is group/other-readable.
-- **`ssh --` separator in `bin/omaprox-ssh`.** Belt-and-suspenders only —
-  OpenSSH 10.5 rejects option-parsing in the `user@host` form (tested).
-  Add `--` before `$TARGET` in `connect()` and `ssh-copy-id` anyway.
-- **`curlConfig` url quoting.** The host is interpolated into a quoted
-  config string without escaping. Only reachable through the user's own
-  config today; escape `"`/`\` if that surface ever widens.
+- **The API certificate is always verified** (0.3.4). No setting turns it off;
+  a stock Proxmox is verified against `pve-root-ca.pem` beside the token file.
+- **Only HTTPS, and no user curl config** (0.3.5). `Api.hostError` refuses an
+  `http://` host or anything that is not plainly a host, `proto = "=https"`
+  backs it up inside curl, and `curl -q` skips `~/.curlrc`, where a line like
+  `insecure` would undo the certificate check.
+- **curl config values are quoted** (0.3.4, `Api.curlQuote`).
+- **Every console address is validated** (0.3.5). `Api.validAddress` in the
+  panel and `valid_address` in each helper: a hostname or IP literal with an
+  optional port. The agent's interface list comes from inside the guest, and a
+  line break in an address used to become an extra FreeRDP argument.
+- **RDP certificates are pinned with explicit first-use confirmation** (0.3.5).
+  See the `cert_args` comment in `bin/omaprox-rdp` for why `name:omaprox-pinned`
+  and `/sec:rdp:off` are both required.
+- **SSH host keys are confirmed explicitly** (0.3.5): no `accept-new` anywhere,
+  and `--` before every ssh target.
+- **Every `Text` renders plain text** (0.3.5), so a string from the cluster
+  cannot carry markup or load a remote image.
+- **The token file's mode is checked** (0.3.5) and a group/other-readable file
+  gets a warning with the `chmod 600` command.
 
 Things that cost time here, recorded so they do not cost it twice:
 

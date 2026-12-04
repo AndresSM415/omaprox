@@ -10,7 +10,8 @@
 # bin/omaprox-ssh and bin/omaprox-rdp), and the RDP password saved in the login
 # keyring under whichever address is passed — the caller's live,
 # currently-resolved one, since that is the key those credentials were actually
-# filed under.
+# filed under — and the RDP certificate trusted for that address, so a machine
+# reinstalled since is asked about again rather than refused.
 #
 # All of it or none of it. The prompt asks these questions together, so a reset
 # that dropped only some of them would leave you answering a form that is
@@ -43,18 +44,30 @@ fi
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox
 ADDRESSES_FILE=$CONFIG_DIR/addresses
 WEBPAGES_FILE=$CONFIG_DIR/webpages
+PINS_FILE=$CONFIG_DIR/rdp-certs
 
-# Drop this vmid's line from one of the `vmid = value` stores. Returns 0 only
-# when there was something there, so the caller can report what actually
-# happened rather than what it attempted.
+# The address is a key into the stores below, so it has to be an address: a
+# hostname or an IP literal with an optional port, the same rule the console
+# helpers apply. Anything else is left out of every store operation.
+ADDR_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+ADDR_V6_BRACKET_RE='^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$'
+ADDR_V6_RE='^[0-9A-Fa-f:.]+$'
+if [[ -n $ADDRESS ]] && ! { [[ $ADDRESS =~ $ADDR_NAME_RE ]] || [[ $ADDRESS =~ $ADDR_V6_BRACKET_RE ]] ||
+    { [[ $ADDRESS =~ $ADDR_V6_RE ]] && [[ $ADDRESS == *:*:* ]]; }; }; then
+  ADDRESS=""
+fi
+
+# Drop one key's line from one of the `key = value` stores — the vmid unless
+# another key is given. Returns 0 only when there was something there, so the
+# caller can report what actually happened rather than what it attempted.
 drop_line() {
-  local file=$1 tmp before after
+  local file=$1 key=${2:-$VMID} tmp before after
   [[ -f $file ]] || return 1
   # The key is compared as a literal string, the same way bin/omaprox-rdp and
   # bin/omaprox-ssh read these files — never interpolated into a regex.
   before=$(wc -l <"$file") || return 1
   tmp=$(mktemp "$file.XXXXXX") || return 1
-  awk -v k="$VMID" '
+  awk -v k="$key" '
     { eq = index($0, "=")
       if (eq > 0) {
         key = substr($0, 1, eq - 1)
@@ -88,7 +101,10 @@ if [[ -n $ADDRESS ]] && command -v secret-tool >/dev/null 2>&1; then
   fi
 fi
 
-if ((forgot_address || forgot_password || forgot_webpage)); then
+forgot_pin=0
+[[ -n $ADDRESS ]] && drop_line "$PINS_FILE" "$ADDRESS" && forgot_pin=1
+
+if ((forgot_address || forgot_password || forgot_webpage || forgot_pin)); then
   echo "forgot"
 else
   echo "nothing stored"

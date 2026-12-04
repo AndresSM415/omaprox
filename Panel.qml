@@ -174,8 +174,9 @@ Panel {
 
     steps.push({
       kind: "note", key: "setup-host", selectable: false,
-      name: hasHost ? "✓  Host: " + Api.normalizeHost(pve.host)
-        : "1.  Set \"host\" for this widget in shell.json, e.g. \"pve01.lan\""
+      name: !hasHost ? "1.  Set \"host\" for this widget in shell.json, e.g. \"pve01.lan\""
+        : pve.hostError !== "" ? "✗  " + pve.hostError
+        : "✓  Host: " + Api.normalizeHost(pve.host)
     })
     steps.push({
       kind: "note", key: "setup-token", selectable: false,
@@ -189,6 +190,9 @@ Panel {
     // step 2 — repeating "there is no file" under "put a file here" is noise.
     if (pve.credentialError !== "" && hasToken)
       steps.push({ kind: "note", key: "setup-error", selectable: false, name: pve.credentialError })
+    if (pve.credentialWarning !== "")
+      steps.push({ kind: "note", key: "setup-perms-warning", name: pve.credentialWarning,
+        copy: "chmod 600 " + pve.credentialsPath })
     steps.push({
       kind: "note", key: "setup-perms", selectable: false,
       name: "The token needs only VM.Audit, Sys.Audit and Datastore.Audit — the stock PVEAuditor role. A token that cannot stop a guest cannot stop one by accident."
@@ -281,6 +285,7 @@ Panel {
         + "  ·  " + guest.node + "  ·  h to go back"
     }
     if (pve.lastError !== "") return pve.lastError
+    if (pve.credentialWarning !== "") return "token file readable by others  ·  chmod 600"
     if (pve.guests.length === 0 && pve.refreshing) return "Reading the cluster"
     return Model.clusterSummary(pve.guests)
       + (pve.nodes.length > 1 ? "  ·  " + pve.nodes.length + " nodes" : "")
@@ -486,8 +491,8 @@ Panel {
     var guest = actionGuest
     if (!guest) return
     var key = Model.guestKey(guest)
-    var address = Api.consoleAddress(guest, pve.configs[key] || null,
-      pve.agentAddresses[key] || "", pve.addressOverrides)
+    var address = Api.resolveAddress(guest, pve.configs[key] || null,
+      pve.agentAddresses[key] || "", pve.addressOverrides, pve.resolvedAddresses).address
     pve.copyToClipboard(address, address === guest.name ? "guest name" : "address")
   }
 
@@ -556,6 +561,8 @@ Panel {
         caSource: pve.caSource,
         tlsUntrusted: pve.tlsUntrusted,
         caUnusable: pve.caUnusable,
+        hostError: pve.hostError,
+        credentialWarning: pve.credentialWarning,
         configured: pve.configured,
         refreshing: pve.refreshing,
         lastError: pve.lastError,
@@ -638,6 +645,7 @@ Panel {
         // 4.0 only; 4.5 draws the count in the label slot. Hidden rather than
         // left out, because 4.5 measures only visible children.
         Text {
+          textFormat: Text.PlainText
           visible: !button.hasLabelSlot && button.countText !== ""
           anchors.verticalCenter: parent.verticalCenter
           text: button.countText
@@ -807,6 +815,7 @@ Panel {
 
         // Transient action feedback ("Console: nginx-proxy", "Copied address").
         Text {
+          textFormat: Text.PlainText
           visible: pve.actionStatus !== ""
           width: parent.width
           text: pve.actionStatus
@@ -847,6 +856,7 @@ Panel {
       // Key legend, pinned to the bottom. Cheaper than a help panel and it
       // stops the single-key shortcuts from being undiscoverable.
       Text {
+        textFormat: Text.PlainText
         id: legend
         anchors.bottom: parent.bottom
         anchors.left: parent.left
@@ -1143,6 +1153,7 @@ Panel {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: vmidText
         anchors.verticalCenter: parent.verticalCenter
         text: entry.row && entry.row.vmid > 0 ? String(entry.row.vmid) : ""
@@ -1159,6 +1170,7 @@ Panel {
         spacing: Style.space(1)
 
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           text: entry.row ? String(entry.row.name || "") : ""
           color: entry.row && entry.row.alarming ? root.urgent
@@ -1169,6 +1181,7 @@ Panel {
         }
 
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           visible: text !== ""
           text: entry.row ? String(entry.row.detail || "") : ""
@@ -1180,6 +1193,7 @@ Panel {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: trailingText
         anchors.verticalCenter: parent.verticalCenter
         text: entry.row ? String(entry.row.trailing || "") : ""
@@ -1255,6 +1269,7 @@ Panel {
         implicitHeight: Math.max(nodeName.implicitHeight, nodeDetail.implicitHeight)
 
         Text {
+          textFormat: Text.PlainText
           id: nodeName
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
@@ -1265,6 +1280,7 @@ Panel {
         }
 
         Text {
+          textFormat: Text.PlainText
           id: nodeDetail
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
@@ -1296,6 +1312,7 @@ Panel {
           spacing: Style.space(8)
 
           Text {
+            textFormat: Text.PlainText
             id: meterLabel
             anchors.verticalCenter: parent.verticalCenter
             text: String(meterRowSlot.meter && meterRowSlot.meter.label || "").toUpperCase()
@@ -1315,6 +1332,7 @@ Panel {
           }
 
           Text {
+            textFormat: Text.PlainText
             id: meterValue
             anchors.verticalCenter: parent.verticalCenter
             text: String(meterRowSlot.meter && meterRowSlot.meter.text || "")
@@ -1352,6 +1370,7 @@ Panel {
         implicitHeight: Math.max(meterTitle.implicitHeight, meterReading.implicitHeight)
 
         Text {
+          textFormat: Text.PlainText
           id: meterTitle
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
@@ -1362,6 +1381,7 @@ Panel {
         }
 
         Text {
+          textFormat: Text.PlainText
           id: meterReading
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
@@ -1380,6 +1400,7 @@ Panel {
       }
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         visible: text !== ""
         text: meterEntry.row ? String(meterEntry.row.detail || "") : ""
@@ -1410,6 +1431,7 @@ Panel {
       implicitHeight: Math.max(kvTitle.implicitHeight, kvValue.implicitHeight)
 
       Text {
+        textFormat: Text.PlainText
         id: kvTitle
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
@@ -1422,6 +1444,7 @@ Panel {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: kvValue
         anchors.left: kvTitle.right
         anchors.right: parent.right
@@ -1451,6 +1474,7 @@ Panel {
     implicitHeight: noteText.implicitHeight + Style.spacing.lg
 
     Text {
+      textFormat: Text.PlainText
       id: noteText
       anchors.left: parent.left
       anchors.right: parent.right

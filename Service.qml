@@ -34,7 +34,14 @@ Item {
   property string credentialHost: ""
   property string credentialError: ""
   property bool credentialsLoaded: false
-  readonly property bool configured: token !== "" && host !== ""
+  // Group or others can read the token file. It does not stop anything, so it
+  // is a warning with the command that fixes it rather than an error.
+  property string credentialWarning: ""
+  // Why the configured host cannot be used (see Api.hostError), or "". A host
+  // that fails it is treated as no host at all: nothing is sent to it, and the
+  // setup steps say what is wrong with it.
+  readonly property string hostError: Api.hostError(host)
+  readonly property bool configured: token !== "" && host !== "" && hostError === ""
 
   // A host in the token file wins, so a machine that talks to a different node
   // than the one in shared config needs no shell.json edit.
@@ -257,15 +264,35 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.applyCredentials(text())
+    onLoaded: {
+      root.applyCredentials(text())
+      credentialPerms.running = true
+    }
     onLoadFailed: {
       root.credentialsLoaded = true
+      root.credentialWarning = ""
       root.token = ""
       // The host has to go too. It came out of the file that just stopped
       // existing, and leaving it behind made the setup panel report a host it
       // could no longer justify — with a tick next to it.
       root.credentialHost = ""
       root.credentialError = "no token file at " + root.credentialsPath
+    }
+  }
+
+  // Checked every time the token file loads, so fixing the mode clears the
+  // warning on the next save. The path is an argument, never part of a command
+  // string, and `--` keeps a path that starts with a dash a path.
+  Process {
+    id: credentialPerms
+    command: ["stat", "-c", "%a", "--", root.credentialsPath]
+    stdout: StdioCollector { id: permOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var mode = exitCode === 0 ? parseInt(String(permOut.text || "").trim(), 8) : NaN
+      // 63 is 0o077: any bit for group or others.
+      root.credentialWarning = !isNaN(mode) && (mode & 63) !== 0
+        ? "The token file can be read by other users. Run: chmod 600 " + root.credentialsPath
+        : ""
     }
   }
 
@@ -361,6 +388,9 @@ Item {
 
     function send(url, onDone) {
       if (req.running) return false
+      // The last gate before the token leaves: whatever called this, nothing
+      // goes to a host that is not plainly an HTTPS host.
+      if (root.hostError !== "") return false
       req.handler = onDone
       req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert })
       req.command = Api.curlGet()
@@ -460,7 +490,7 @@ Item {
   }
 
   function refresh() {
-    if (!credentialsLoaded || token === "" || host === "") return
+    if (!credentialsLoaded || token === "" || host === "" || hostError !== "") return
     if (clusterReq.running) return
 
     root.refreshing = true

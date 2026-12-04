@@ -27,6 +27,12 @@
 # never on the command line: FreeRDP is handed its arguments with /args-from
 # reading a 0600 file, because /proc/<pid>/cmdline is world-readable and a /p:
 # argument would show the password to every process on the machine.
+#
+# A password only ever goes to a machine whose certificate you confirmed. The
+# first connection to an address shows the certificate's fingerprint and asks;
+# a yes pins it in ~/.config/omaprox/rdp-certs, and from then on only that
+# certificate is accepted there. Run from the bar, a saved password is used
+# only when a pin exists; without one this opens the terminal to ask first.
 
 set -uo pipefail
 
@@ -76,9 +82,16 @@ WEBPAGES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/webpages
 # The key is compared as a literal string, never interpolated into a regex or
 # a sed script. `awk -v` hands it over as data, so a key is only ever a name.
 lookup_in() {
-  [[ -n $VMID && -f $1 ]] || return 1
+  [[ -n $VMID ]] || return 1
+  lookup_kv "$1" "$VMID"
+}
+
+# The same, keyed by anything: the certificate pins below are filed under the
+# address, which is validated before it gets here.
+lookup_kv() {
+  [[ -n $2 && -f $1 ]] || return 1
   local v
-  v=$(awk -v k="$VMID" '
+  v=$(awk -v k="$2" '
         { eq = index($0, "=")
           if (eq == 0) next
           key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
@@ -94,11 +107,16 @@ lookup_in() {
 # this" and "never set this" leave the file in the same state.
 store_in() {
   [[ -n $VMID ]] || return 0
+  store_kv "$1" "$VMID" "$2"
+}
+
+store_kv() {
+  [[ -n $2 ]] || return 0
   # One entry is one line. A value carrying a newline would write a second
   # line and so forge an entry for a vmid nobody touched — which is how a
   # hostile guest name could pin another guest's console to a host of its
   # choosing.
-  case $2 in
+  case $2$3 in
     *$'\n'* | *$'\r'*)
       echo "omaprox-rdp: refusing to store a multi-line value" >&2
       return 1 ;;
@@ -106,7 +124,7 @@ store_in() {
   mkdir -p "$(dirname "$1")"
   local tmp
   tmp=$(mktemp "$1.XXXXXX") || return 1
-  { [[ -f $1 ]] && awk -v k="$VMID" '
+  { [[ -f $1 ]] && awk -v k="$2" '
         { eq = index($0, "=")
           if (eq > 0) {
             key = substr($0, 1, eq - 1)
@@ -114,7 +132,7 @@ store_in() {
             if (key == k) next
           }
           print }' "$1"
-    [[ -n $2 ]] && printf '%s = %s\n' "$VMID" "$2"; } >"$tmp"
+    [[ -n $3 ]] && printf '%s = %s\n' "$2" "$3"; } >"$tmp"
   mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
 }
 
@@ -123,12 +141,45 @@ store_address()  { store_in "$ADDRESSES_FILE" "$1"; }
 lookup_webpage() { lookup_in "$WEBPAGES_FILE"; }
 store_webpage()  { store_in "$WEBPAGES_FILE" "$1"; }
 
+# A hostname or an IP literal, with an optional port, and nothing else. The
+# address reaches FreeRDP's argument file, the keyring and the stores, and it
+# comes from the panel (which may have had it from the guest's own agent), from
+# a file, or from the prompt, so it is checked here whatever its source: a line
+# break in it would add FreeRDP arguments, and a leading dash cannot occur.
+ADDR_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+ADDR_V6_BRACKET_RE='^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$'
+ADDR_V6_RE='^[0-9A-Fa-f:.]+$'
+valid_address() {
+  [[ $1 =~ $ADDR_NAME_RE ]] && return 0
+  [[ $1 =~ $ADDR_V6_BRACKET_RE ]] && return 0
+  [[ $1 =~ $ADDR_V6_RE && $1 == *:*:* ]] && return 0
+  return 1
+}
+
 # Fill in from the store before anything else runs, so a vmid that has already
 # been resolved once behaves exactly like an address the panel knew outright —
 # including staying silent through the no-terminal path below.
 if [[ -z $ADDRESS && -n $VMID ]]; then
   ADDRESS=$(lookup_address) || ADDRESS=""
 fi
+if [[ -n $ADDRESS ]] && ! valid_address "$ADDRESS"; then
+  echo "omaprox-rdp: ignoring $(printf '%q' "$ADDRESS"): not a hostname or IP address" >&2
+  ADDRESS=""
+fi
+
+# The certificate you confirmed for each address: `address = sha256 fingerprint`.
+PINS_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/rdp-certs
+PIN_RE='^([0-9a-f]{2}:){31}[0-9a-f]{2}$'
+lookup_pin() {
+  local pin
+  pin=$(lookup_kv "$PINS_FILE" "$ADDRESS") || return 1
+  [[ $pin =~ $PIN_RE ]] || return 1
+  printf '%s' "$pin"
+}
+store_pin() {
+  [[ $1 =~ $PIN_RE ]] || return 1
+  store_kv "$PINS_FILE" "$ADDRESS" "$1"
+}
 
 command -v xfreerdp3 >/dev/null 2>&1 || {
   echo "xfreerdp3 is not installed. Install the 'freerdp' package." >&2
@@ -201,30 +252,53 @@ remember() {
   return 1
 }
 
-# One argument per line, to be piped into /args-from:stdin.
+# How every connection checks the machine, the same for the session and for
+# reading a certificate.
+#
+# Only the certificate pinned for this address is accepted. `deny` refuses
+# anything else without asking. `name:omaprox-pinned` makes FreeRDP look its own
+# certificate store (~/.config/freerdp/server/) up under a name nothing is ever
+# stored under: without it, a certificate FreeRDP had stored for this address
+# earlier — by trust on first use, or by any xfreerdp run of your own — is
+# accepted even when it is not the pinned one. Measured against FreeRDP's
+# sample server, both ways round.
+#
+# Standard RDP security is turned off because it has no certificate at all: a
+# machine answering for this address could negotiate down to it and be handed
+# the password with nothing to check. Only TLS and NLA (which runs inside TLS)
+# are offered, so the pin always applies.
+cert_args() {
+  if [[ -n $1 ]]; then
+    printf '%s\n' "/cert:fingerprint:sha256:$1,deny,name:omaprox-pinned"
+  else
+    printf '%s\n' "/cert:deny,name:omaprox-pinned"
+  fi
+  printf '%s\n' "/sec:rdp:off"
+}
+
+# One argument per line, to be piped into /args-from:stdin. A value holding a
+# line break would turn into a second argument of its own choosing, so one
+# stops the connection here instead.
 emit_args() {
-  printf '/v:%s\n' "$ADDRESS"
-  printf '/u:%s\n' "$1"
-  printf '/p:%s\n' "$2"
-  [[ -n $3 ]] && printf '/d:%s\n' "$3"
-  # A workgroup Windows box signs its own RDP certificate, so there is no CA to
-  # check it against. Trust on first use instead, as SSH does with known_hosts:
-  # the first connection stores the certificate in FreeRDP's
-  # ~/.config/freerdp/server/, and from then on a different one is refused
-  # before any credentials are sent. `deny` makes that refusal unconditional:
-  # with tofu alone, FreeRDP asks "Do you trust the above certificate?" on
-  # stdin, and the answer should not depend on what stdin happens to be.
-  printf '/cert:tofu,deny\n'
+  local args=("/v:$ADDRESS" "/u:$1" "/p:$2") arg line
+  [[ -n $3 ]] && args+=("/d:$3")
+  while IFS= read -r line; do args+=("$line"); done < <(cert_args "$4")
   # NTLM only. Without this FreeRDP tries Kerberos first and, on a machine with
   # a stock /etc/krb5.conf whose default_realm is ATHENA.MIT.EDU, spends several
   # seconds failing against MIT's realm and fills the screen with errors that
   # have nothing to do with the login being attempted.
-  printf '/auth-pkg-list:none,ntlm\n'
-  printf '/dynamic-resolution\n+clipboard\n'
-  local arg
+  args+=("/auth-pkg-list:none,ntlm" "/dynamic-resolution" "+clipboard")
   for arg in ${EXTRA_ARGS+"${EXTRA_ARGS[@]}"}; do
-    [[ -n $arg ]] && printf '%s\n' "$arg"
+    [[ -n $arg ]] && args+=("$arg")
   done
+  for arg in "${args[@]}"; do
+    case $arg in
+      *$'\n'* | *$'\r'*)
+        echo "omaprox-rdp: refusing an argument that spans lines" >&2
+        return 1 ;;
+    esac
+  done
+  printf '%s\n' "${args[@]}"
 }
 
 # Is the RDP port actually open? Answering this ourselves is what lets the watch
@@ -246,21 +320,64 @@ reachable() {
 }
 
 REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|ACCESS_DENIED|AUTHENTICATION_FAILED)"
-# The certificate is not the one stored on first use. FreeRDP aborts the TLS
-# handshake within milliseconds, before CredSSP sends anything, but does not
-# always exit afterwards, so this has to be matched rather than waited out: a
-# connection still running after the watch window counts as authenticated.
+# The certificate is not the pinned one. FreeRDP aborts the TLS handshake
+# within milliseconds, before CredSSP sends anything, but does not always exit
+# afterwards, so this has to be matched rather than waited out: a connection
+# still running after the watch window counts as authenticated.
 CERT_REFUSED_RE="ERRCONNECT_TLS_CONNECT_FAILED|certificate not trusted"
+# What FreeRDP logs about a certificate it refused: its SHA-256 fingerprint.
+FINGERPRINT_RE='remote host is ([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}'
 
-# Where FreeRDP keeps the certificate it trusted on first use for this address.
-known_cert_file() {
-  local host=$ADDRESS port=3389
-  case $ADDRESS in
-    \[*\]:*) host=${ADDRESS%]:*}; host=${host#[}; port=${ADDRESS##*]:} ;;
-    \[*\])   host=${ADDRESS#[}; host=${host%]} ;;
-    *:*)     host=${ADDRESS%:*}; port=${ADDRESS##*:} ;;
-  esac
-  printf '%s/freerdp/server/%s_%s.pem' "${XDG_CONFIG_HOME:-$HOME/.config}" "$host" "$port"
+# The SHA-256 fingerprint of the certificate this address presents, read
+# without sending it anything of yours. The connection is made with no pin, so
+# FreeRDP refuses the certificate during the TLS handshake and logs its
+# fingerprint. The placeholder credentials it insists on never leave, because
+# nothing after the handshake happens; setsid takes the controlling terminal
+# away and FREERDP_ASKPASS is unset, so nothing can ask for a real password
+# either. 2 = cannot reach the host, 1 = no certificate came back.
+probe_fingerprint() {
+  reachable || return 2
+  local log fp
+  log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
+  local -a certopts
+  mapfile -t certopts < <(cert_args "")
+  setsid -w timeout 10 env -u FREERDP_ASKPASS xfreerdp3 "/v:$ADDRESS" \
+    /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
+    /auth-pkg-list:none,ntlm +auth-only </dev/null >"$log" 2>&1
+  fp=$(grep -oE "$FINGERPRINT_RE" "$log" | head -1)
+  rm -f "$log"
+  fp=${fp##* }
+  [[ -n $fp ]] || return 1
+  printf '%s' "${fp,,}"
+}
+
+# Show a certificate and ask whether to trust it for this address. Only an
+# explicit yes counts. $1 is the fingerprint presented, $2 the one trusted
+# before, if any.
+confirm_fingerprint() {
+  local reply
+  echo
+  if [[ -n $2 ]]; then
+    echo "  WARNING: $ADDRESS presented a different certificate from the one you"
+    echo "  trusted before. Nothing was sent to it."
+    echo
+    echo "    trusted    $2"
+    echo "    presented  $1"
+    echo
+    echo "  Expected after reinstalling Windows or renewing its RDP certificate."
+    echo "  If neither happened, something else may be answering at $ADDRESS."
+  else
+    echo "  First connection to $ADDRESS. Before any password goes to it, check"
+    echo "  that this certificate is the machine's own:"
+    echo
+    echo "    SHA-256  $1"
+  fi
+  echo
+  echo "  On the Windows machine, PowerShell prints it (with dashes, in capitals):"
+  echo '    gci "Cert:\LocalMachine\Remote Desktop" | % { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)) }'
+  echo
+  read -rp "  Trust this certificate for $ADDRESS? [y/N] " reply
+  [[ ${reply,,} == y || ${reply,,} == yes ]]
 }
 
 # Start the real session and watch it just long enough to tell whether the login
@@ -289,19 +406,26 @@ launch_watched() {
   # through /args-from:stdin, and the name is unlinked the moment the descriptor
   # is open, so the secret spends as little time on disk as it takes FreeRDP to
   # consume it.
-  emit_args "$1" "$2" "$3" >"$args_file"
+  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 1; }
 
   # setsid so the session survives this script and the terminal that ran it.
-  setsid bash -c 'exec 0<"$1"; rm -f "$1"; xfreerdp3 /args-from:stdin >"$2" 2>&1' \
-    _ "$args_file" "$log" &
+  # The shell records its pid and then becomes xfreerdp3 (exec keeps the pid),
+  # so a session refused at the handshake can be ended rather than left behind.
+  local pidfile
+  pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
+  setsid bash -c 'echo $$ >"$3"; exec 0<"$1"; rm -f "$1"; exec xfreerdp3 /args-from:stdin >"$2" 2>&1' \
+    _ "$args_file" "$log" "$pidfile" &
 
   while ((waited < 24)); do
     if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then
-      rm -f "$log" "$args_file"
+      local pid
+      pid=$(<"$pidfile")
+      [[ $pid =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null
+      rm -f "$log" "$args_file" "$pidfile"
       return 3
     fi
     if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then
-      rm -f "$log" "$args_file"
+      rm -f "$log" "$args_file" "$pidfile"
       return 1
     fi
     sleep 0.25
@@ -310,7 +434,7 @@ launch_watched() {
 
   # The log is dropped, not read further: the session owns the descriptor and
   # keeps writing to it for as long as it runs.
-  rm -f "$log" "$args_file"
+  rm -f "$log" "$args_file" "$pidfile"
   return 0
 }
 
@@ -328,20 +452,27 @@ ask() {
   echo "  $LABEL${ADDRESS:+  ·  $ADDRESS}"
   echo
 
-  if [[ -n $ADDRESS ]]; then
-    read -rp "  Address [$ADDRESS]: " reply
-  else
+  if [[ -z $ADDRESS ]]; then
     echo "  No known address for $LABEL${VMID:+ (vmid $VMID)}."
     echo "  Asked once, then remembered in $ADDRESSES_FILE."
     echo
-    read -rp "  Address or hostname: " reply
   fi
-  reply=${reply// /}
-  if [[ -n $reply ]]; then ADDRESS=$reply; fi
-  if [[ -z $ADDRESS ]]; then
-    echo "  No address entered — nothing to connect to." >&2
-    exit 2
-  fi
+  while :; do
+    if [[ -n $ADDRESS ]]; then
+      read -rp "  Address [$ADDRESS]: " reply
+    else
+      read -rp "  Address or hostname: " reply
+    fi
+    reply=${reply// /}
+    [[ -n $reply ]] || reply=$ADDRESS
+    if [[ -z $reply ]]; then
+      echo "  No address entered — nothing to connect to." >&2
+      exit 2
+    fi
+    valid_address "$reply" && break
+    echo "  That is not a hostname or IP address. Try again, or Ctrl-C to give up."
+  done
+  ADDRESS=$reply
   if [[ $ADDRESS != "$previous" ]]; then
     store_address "$ADDRESS"
     # The keyring entry is filed under the address, so the credentials just
@@ -399,11 +530,15 @@ ask() {
 if [[ ! -t 0 ]]; then
   if [[ -n $ADDRESS ]]; then
     set_schema
-    PASSWORD=$(lookup_password) || PASSWORD=""
+    # A saved password only goes to a certificate you confirmed. With no pin for
+    # this address it is not even read: the terminal below asks first.
+    PIN=$(lookup_pin) || PIN=""
+    PASSWORD=""
+    if [[ -n $PIN ]]; then PASSWORD=$(lookup_password) || PASSWORD=""; fi
     if [[ -n $PASSWORD ]]; then
       USERNAME=$(attribute username) || USERNAME=""
       DOMAIN=$(attribute domain) || DOMAIN=""
-      launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN"
+      launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN" "$PIN"
       case $? in
         0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # connected, migrate any legacy entry
         2|3) ;;               # host down or certificate changed — the terminal says which; the password is not the problem
@@ -439,10 +574,67 @@ WEBPAGE=$(lookup_webpage) || WEBPAGE=""
 # from asking again; as a prefill it is not an answer, it is the absence of one.
 [[ $WEBPAGE == "-" ]] && WEBPAGE=""
 
+# What to say when the host does not answer, and whether to try again.
+unreachable() {
+  echo "cannot reach $ADDRESS"
+  # Not fatal. The address is the first thing ask() offers, so the obvious
+  # response to "cannot reach" — try a different one — is a loop rather than a
+  # closed window and a second trip through the panel.
+  if [[ $attempt -lt 3 ]]; then
+    echo "  Wrong address? Enter another one, or Ctrl-C to give up."
+    return 0
+  fi
+  echo
+  if [[ -n $VMID ]]; then
+    echo "  Still unreachable. To pin one by hand instead, put it in"
+    echo "  ~/.config/omarchy/shell.json:"
+    echo '    { "id": "io.github.andressm415.omaprox", "addresses": { "'"$VMID"'": "<ip>" } }'
+    echo
+  fi
+  read -rp "  press enter to close "
+  exit 1
+}
+
+not_trusted() {
+  echo
+  echo "  Not trusted. Nothing was sent to $ADDRESS."
+  echo
+  read -rp "  press enter to close "
+  exit 1
+}
+
+SKIP_ASK=0
 for attempt in 1 2 3; do
-  ask "$USERNAME" "$DOMAIN"
+  ((SKIP_ASK)) || ask "$USERNAME" "$DOMAIN"
+  SKIP_ASK=0
+
+  # Settle which certificate this address may present before the password
+  # goes anywhere: an address seen for the first time is asked about here.
+  PIN=$(lookup_pin) || PIN=""
+  if [[ -z $PIN ]]; then
+    printf '  Reading its certificate… '
+    PRESENTED=$(probe_fingerprint)
+    case $? in
+      0) echo "done" ;;
+      2) unreachable; continue ;;
+      *)
+        echo "none"
+        echo
+        echo "  $ADDRESS did not present a TLS certificate, so there is nothing to"
+        echo "  check it against and no password is sent. Very old Windows versions"
+        echo "  only offer unencrypted RDP security; anything else answering here is"
+        echo "  not a Windows remote desktop."
+        echo
+        read -rp "  press enter to close "
+        exit 1 ;;
+    esac
+    confirm_fingerprint "$PRESENTED" "" || not_trusted
+    store_pin "$PRESENTED" || not_trusted
+    PIN=$PRESENTED
+  fi
+
   printf '  Connecting… '
-  launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN"
+  launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN" "$PIN"
   case $? in
     0)
       echo "connected"
@@ -453,39 +645,21 @@ for attempt in 1 2 3; do
       exit 0
       ;;
     2)
-      echo "cannot reach $ADDRESS"
-      # Not fatal any more. The address is the first thing ask() offers, so the
-      # obvious response to "cannot reach" — try a different one — is now a
-      # loop rather than a closed window and a second trip through the panel.
-      if [[ $attempt -lt 3 ]]; then
-        echo "  Wrong address? Enter another one, or Ctrl-C to give up."
-      else
-        echo
-        if [[ -n $VMID ]]; then
-          echo "  Still unreachable. To pin one by hand instead, put it in"
-          echo "  ~/.config/omarchy/shell.json:"
-          echo '    { "id": "io.github.andressm415.omaprox", "addresses": { "'"$VMID"'": "<ip>" } }'
-          echo
-        fi
-        read -rp "  press enter to close "
-        exit 1
-      fi
+      unreachable
       ;;
     3)
       echo "certificate changed"
-      echo
-      echo "  $ADDRESS presented a different certificate from the one trusted the"
-      echo "  first time you connected, so nothing was sent to it."
-      echo
-      echo "  Expected after reinstalling Windows or renewing its RDP certificate."
-      echo "  If that is what happened, forget the old one and connect again:"
-      echo
-      echo "    rm $(printf '%q' "$(known_cert_file)")"
-      echo
-      echo "  If it is not, find out what is answering at $ADDRESS first."
-      echo
-      read -rp "  press enter to close "
-      exit 1
+      PRESENTED=$(probe_fingerprint) || PRESENTED=""
+      if [[ -z $PRESENTED ]]; then
+        echo
+        echo "  $ADDRESS presented a different certificate from the one you trusted,"
+        echo "  and then none at all. Nothing was sent to it."
+        not_trusted
+      fi
+      confirm_fingerprint "$PRESENTED" "$PIN" || not_trusted
+      store_pin "$PRESENTED" || not_trusted
+      # Same address and credentials, new pin: straight back to connecting.
+      SKIP_ASK=1
       ;;
     *)
       echo "rejected"

@@ -62,6 +62,53 @@ function parseCredentials(text) {
 
 // ---------------------------------------------------------------- addressing
 
+// A host or address that is safe to hand to ssh, FreeRDP or a URL: a DNS name,
+// an IPv4 literal or an IPv6 literal, each with an optional port. Everything
+// that reaches a console passes through here, and some of it is reported by
+// the guest itself (the agent's interface list, which a compromised VM writes
+// whatever it likes into), so it is checked rather than trusted. A newline in
+// an address would become a second FreeRDP argument (`/drive:` would share
+// your home directory with that VM), and a leading dash would become an ssh
+// option. None of these patterns can start with a dash, and none admits
+// whitespace, quotes, slashes or `@`.
+function validAddress(value) {
+  var s = String(value === undefined || value === null ? "" : value);
+  if (s === "" || s.length > 253) return false;
+  if (/^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?(?::\d{1,5})?$/.test(s)) return true;
+  if (/^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/.test(s)) return true;
+  // A bare IPv6 literal, as the guest agent reports one.
+  return /^[0-9A-Fa-f:.]+$/.test(s) && (s.match(/:/g) || []).length >= 2;
+}
+
+// An IP literal and nothing else: what a guest agent's interface list is
+// supposed to contain, and all of it that is used.
+function ipLiteral(value) {
+  var s = String(value || "");
+  var v4 = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    for (var i = 1; i <= 4; i++) if (Number(v4[i]) > 255) return false;
+    return true;
+  }
+  return s.length <= 45 && /^[0-9A-Fa-f:.]+$/.test(s) && (s.match(/:/g) || []).length >= 2;
+}
+
+// Why `host` cannot be used, or "" when it can. The API token travels with
+// every request, so it only ever goes over HTTPS, to something that is plainly
+// a host. `http://` is refused rather than quietly upgraded: whoever wrote it
+// may have meant it, and rewriting the scheme would hide that the setting is
+// wrong. A path, a query or a `user@` part is refused for the same reason.
+function hostError(host) {
+  var h = String(host || "").trim().replace(/\s+/g, "");
+  if (h === "") return "";
+  var scheme = h.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+  if (scheme && scheme[1].toLowerCase() !== "https")
+    return "host must use https:// — the API token travels with every request";
+  var authority = h.replace(/^https:\/\//i, "").replace(/\/+$/, "");
+  if (!validAddress(authority))
+    return "host must be a hostname or address, optionally with a port: " + authority;
+  return "";
+}
+
 // Proxmox is https on 8006 unless told otherwise, and everyone writes the host
 // without either. Filling both in means `pve01.lan` is a valid setting.
 function normalizeHost(host) {
@@ -235,6 +282,9 @@ function curlConfig(token, url, options) {
     // Content-Length: a chunked flood aborts at the limit with exit 63.
     // Measured, not assumed.
     "max-filesize = " + MAX_RESPONSE_BYTES,
+    // Belt and braces for hostError(): curl itself refuses anything but HTTPS,
+    // so no path through this code can send the token in the clear.
+    'proto = "=https"',
     "header = " + curlQuote("Authorization: PVEAPIToken=" + token),
     'header = "Accept: application/json"',
   ];
@@ -258,6 +308,11 @@ function curlConfig(token, url, options) {
 // only helps at all if the curl on PATH is the one we think it is. This
 // truncates whatever the transfer does.
 //
+// `-q`, which curl only honours as the very first argument, skips ~/.curlrc
+// and $CURL_HOME/.curlrc. Without it a personal curl config is read before this
+// one, and a line like `insecure` there would quietly undo the certificate
+// check every request here depends on.
+//
 // The command text is a constant — no value is interpolated into it — and
 // `pipefail` keeps curl's own exit code, which is what curlFailure() reads.
 // An over-cap response therefore surfaces as a transport failure (63, or 23
@@ -266,7 +321,7 @@ function curlConfig(token, url, options) {
 function curlGet() {
   return [
     "bash", "-c",
-    "set -o pipefail; curl -K - | head -c " + MAX_RESPONSE_BYTES,
+    "set -o pipefail; curl -q -K - | head -c " + MAX_RESPONSE_BYTES,
   ];
 }
 
@@ -426,7 +481,10 @@ function readAgentAddress(raw) {
       : [];
     for (var a = 0; a < addresses.length; a++) {
       var ip = String(addresses[a]["ip-address"] || "");
-      if (ip === "" || ip.indexOf("127.") === 0 || ip.indexOf("169.254.") === 0)
+      // The guest writes this list. Anything that is not an IP literal is not
+      // an address, whatever it is meant to be.
+      if (!ipLiteral(ip)) continue;
+      if (ip.indexOf("127.") === 0 || ip.indexOf("169.254.") === 0)
         continue;
       if (ip === "::1" || ip.toLowerCase().indexOf("fe80") === 0) continue;
       return ip;
@@ -462,13 +520,23 @@ function parseAddressStore(text) {
 // own name, offered as a last resort rather than confirmed to reach anything —
 // that distinction is what tells a console helper whether to just connect or
 // to ask first.
+//
+// A source holding something that is not an address is skipped, not used:
+// the agent's answer comes from inside the guest, and the stored and
+// configured ones are files anyone could have edited by hand.
 function resolveAddress(guest, config, agentAddress, overrides, stored) {
-  var override = overrides ? overrides[String(guest.vmid)] : "";
-  if (override) return { address: String(override), known: true };
-  if (config && config.address) return { address: String(config.address), known: true };
-  if (agentAddress) return { address: String(agentAddress), known: true };
-  var remembered = stored ? stored[String(guest.vmid)] : "";
-  if (remembered) return { address: String(remembered), known: true };
+  var vmid = String(guest.vmid);
+  var candidates = [
+    overrides ? overrides[vmid] : "",
+    config ? config.address : "",
+    agentAddress,
+    stored ? stored[vmid] : "",
+  ];
+  for (var i = 0; i < candidates.length; i++) {
+    var candidate = String(candidates[i] || "").trim();
+    if (candidate !== "" && validAddress(candidate))
+      return { address: candidate, known: true };
+  }
   return { address: String(guest.name || ""), known: false };
 }
 

@@ -13,6 +13,11 @@
 # Answer no and it simply connects; you will be asked for a password each time,
 # which is the same behaviour as before.
 #
+# Nothing is sent to a host whose key you have not accepted. A host seen for the
+# first time gets OpenSSH's own fingerprint question before any password or key
+# offer, and a host whose key has changed is refused with the command that
+# clears the old one.
+#
 # `--vmid`/`--guess` are only ever passed for a guest's own address (the `pct
 # enter`/node calls never pass them, and target the node directly — they never
 # need any of this). An empty `<host>` alongside them means the panel could not
@@ -48,6 +53,27 @@ USER_NAME=${1:-root}
 HOST=${2:-}
 shift 2 2>/dev/null || true
 REMOTE_COMMAND=("$@")
+
+# A hostname or an IP literal, with an optional port, and nothing else — the
+# rule bin/omaprox-rdp and the panel apply. The host can come from the guest's
+# own agent by way of the panel, from a file or from the prompt; a leading dash
+# would make it an ssh option and whitespace would make it two arguments.
+ADDR_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
+ADDR_V6_BRACKET_RE='^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$'
+ADDR_V6_RE='^[0-9A-Fa-f:.]+$'
+valid_address() {
+  [[ $1 =~ $ADDR_NAME_RE ]] && return 0
+  [[ $1 =~ $ADDR_V6_BRACKET_RE ]] && return 0
+  [[ $1 =~ $ADDR_V6_RE && $1 == *:*:* ]] && return 0
+  return 1
+}
+
+# The user comes from your own settings, but it is half of the ssh target: it
+# must not start an option or carry whitespace.
+if [[ $USER_NAME == -* || $USER_NAME =~ [[:space:]] ]]; then
+  echo "omaprox-ssh: refusing user $(printf '%q' "$USER_NAME")" >&2
+  exit 2
+fi
 
 ADDRESSES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/addresses
 
@@ -116,11 +142,16 @@ if [[ -z $HOST && -n $VMID ]]; then
     echo "  (Press F on the guest to be asked again.)"
     echo
     read -rp "  Address or hostname: " HOST
+    HOST=${HOST// /}
     if [[ -z $HOST ]]; then
       HOST=$GUESS
       echo "  Using '$HOST' — that may not resolve to anything."
     fi
     echo
+    if ! valid_address "$HOST"; then
+      echo "  $(printf '%q' "$HOST") is not a hostname or IP address — nothing stored." >&2
+      exit 2
+    fi
     store_address "$HOST"
     echo
   fi
@@ -153,22 +184,83 @@ if [[ -z $HOST ]]; then
   exit 2
 fi
 
+if ! valid_address "$HOST"; then
+  echo "omaprox-ssh: refusing $(printf '%q' "$HOST"): not a hostname or IP address" >&2
+  echo "  (Press F on the guest to forget a stored address.)" >&2
+  exit 2
+fi
+
 TARGET="$USER_NAME@$HOST"
 
+# `--` ends ssh's options, so the target is only ever a target.
 connect() {
+  rm -f "${PROBE_ERR:-}"
   if ((${#REMOTE_COMMAND[@]})); then
-    exec ssh -t "$TARGET" "${REMOTE_COMMAND[@]}"
+    exec ssh -t -- "$TARGET" "${REMOTE_COMMAND[@]}"
   else
-    exec ssh -t "$TARGET"
+    exec ssh -t -- "$TARGET"
   fi
 }
 
 # Already trusted? Then nothing to arrange — go straight in. BatchMode makes ssh
-# fail rather than fall back to asking, which is what makes this a test.
-if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
-       "$TARGET" true 2>/dev/null; then
+# fail rather than fall back to asking, which is what makes this a test, and
+# StrictHostKeyChecking=yes makes it fail for a host key it has not been told
+# to trust rather than quietly adding it: a key accepted here would be the one
+# every password below went to.
+PROBE_ERR=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-ssh.XXXXXX") || exit 1
+probe() {
+  ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+    -- "$TARGET" true 2>"$PROBE_ERR"
+}
+
+if probe; then
   connect
 fi
+
+if grep -q 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$PROBE_ERR"; then
+  cat <<EOF
+
+  The host key for $HOST has changed since you last connected, so nothing
+  was sent to it.
+
+  Expected after reinstalling the machine or regenerating its SSH keys. If
+  that is what happened, remove the old key and connect again:
+      ssh-keygen -R $(printf '%q' "$HOST")
+
+  If it is not, find out what is answering at $HOST first.
+
+EOF
+  rm -f "$PROBE_ERR"
+  exit 1
+fi
+
+if grep -q 'Host key verification failed' "$PROBE_ERR"; then
+  # A host this machine has never seen. Ask OpenSSH to show its key and ask,
+  # with no authentication attempted: PreferredAuthentications=none stops right
+  # after the key is settled, so the only thing sent before you answer is the
+  # key exchange itself.
+  cat <<EOF
+
+  First connection to $HOST. ssh shows its host key fingerprint next. Check it
+  against the machine's own before answering yes — on that machine:
+      ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+  (The "Permission denied" that follows is expected: no login is attempted.)
+
+EOF
+  ssh -o StrictHostKeyChecking=ask -o PreferredAuthentications=none \
+    -o ConnectTimeout=10 -- "$TARGET" true
+  if probe; then
+    connect
+  fi
+  if grep -q 'Host key verification failed' "$PROBE_ERR"; then
+    echo
+    echo "  Not trusted. Nothing was sent to $HOST."
+    echo
+    rm -f "$PROBE_ERR"
+    exit 1
+  fi
+fi
+rm -f "$PROBE_ERR"
 
 # No key auth. Is there a key to offer?
 KEY=""
@@ -197,7 +289,7 @@ echo
 
 case ${reply,,} in
   y | yes)
-    if ssh-copy-id -i "$KEY" "$TARGET"; then
+    if ssh-copy-id -i "$KEY" -- "$TARGET"; then
       echo
       echo "  Installed. This is the last time you will be asked."
       echo

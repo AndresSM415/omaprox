@@ -64,7 +64,8 @@ chmod 600 ~/.config/omaprox/token
 
 The first line is any node in the cluster — `pve01.lan`, `10.0.20.2` and
 `https://pve01.lan:8006` all work; the scheme defaults to `https` and the
-port to `8006`. The second line is your token. The file is watched, so
+port to `8006`. `http://` is refused: the token travels with every request,
+so it only ever goes over HTTPS. The second line is your token. The file is watched, so
 editing it takes effect without a restart.
 
 The token lives in a file rather than in `shell.json` on purpose:
@@ -158,16 +159,24 @@ public key, and every connection after that is silent. Say no and it just
 asks each time. No SSH password is ever stored — an authorized key is the
 better version of "remember me".
 
+Before any of that, a machine you have never connected to gets OpenSSH's own
+question about its host key, with its fingerprint, and nothing else is sent
+until you answer yes. A host whose key has changed is refused, with the
+`ssh-keygen -R` command that clears the old key if the change was expected.
+
 **First time on a Windows guest**, the helper asks where to connect, for a
 username, password and domain (blank for a local account), verifies them,
 and saves the password to your login keyring. Later connections go straight
 to the desktop. A saved password the server rejects is deleted and asked
 for again.
 
-The first connection also stores the machine's RDP certificate, the way SSH
-stores a host key. If a later connection presents a different one, nothing is
-sent: the helper says so and shows the one file to delete if the change was
-expected, such as after reinstalling Windows.
+Before the password goes anywhere, the first connection to an address shows
+the machine's certificate fingerprint and asks you to confirm it, with the
+PowerShell line that prints the same fingerprint on the Windows machine. A
+yes pins it in `~/.config/omaprox/rdp-certs`, and only that certificate is
+accepted there from then on. A different one later is refused before anything
+is sent; the helper shows both fingerprints and asks again, defaulting to no.
+A saved password is only ever used with a pinned certificate.
 
 Every question is prefilled with the current answer and takes Enter for
 "keep it", the address included — an address the panel resolved is still a
@@ -179,7 +188,8 @@ panel.
 **Got the wrong address, or need to redo credentials?** Open the guest and
 press `F`, or click **Reset** under SESSION. That drops everything the console
 prompt remembered about the guest and asks again on the next console. For a VM
-that is the address, the saved password and the web page; for a container it is
+that is the address, the saved password, the trusted certificate and the web
+page; for a container it is
 the web page alone, since its console is `pct enter` on its node and it has
 neither an address nor a password of its own here.
 
@@ -197,6 +207,7 @@ through Omaprox. You can also inspect or clear stored state directly:
 ```bash
 cat ~/.config/omaprox/addresses                     # vmid = address, one per line
 cat ~/.config/omaprox/webpages                      # vmid = url, one per line
+cat ~/.config/omaprox/rdp-certs                     # address = trusted RDP certificate (SHA-256)
 secret-tool search service omaprox                  # attributes print on stderr
 secret-tool clear service omaprox host 192.168.1.50
 ```
