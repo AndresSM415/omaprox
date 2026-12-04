@@ -144,7 +144,9 @@ either cost.
 
 ## Marketplace
 
-Listed via [omarchyplugins.com](https://omarchyplugins.com). Conformance:
+Listed via [omarchyplugins.com](https://omarchyplugins.com). How a release
+reaches it, and the review standard every change must meet, are in
+[MARKETPLACE.md](MARKETPLACE.md). Conformance:
 
 - public repo with `manifest.json` at the root
 - all eight required manifest fields: `schemaVersion`, `id`, `name`, `version`,
