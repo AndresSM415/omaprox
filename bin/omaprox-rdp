@@ -294,14 +294,59 @@ cert_args() {
 # there, and asking for a new one on every connection would use them up.
 FREERDP_HOME=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/freerdp
 
+# FreeRDP also reads a system-wide policy, and reads it first. A certificate
+# that /etc/FreeRDP/certificates.json lists, or every certificate when it says
+# "ignore", is accepted before the pin is looked at; settings-defaults-client.json
+# can switch certificate checking off for every connection. The path is
+# compiled into FreeRDP (freerdp_GetConfigFilePath(TRUE, …)) and no environment
+# variable moves it, so while either file exists the pin cannot be the only
+# trust, and nothing is started. (FreeRDP's system registry, FreeRDP/HKLM.reg,
+# holds connection defaults only: no certificate setting.)
+FREERDP_SYSTEM_POLICY=(/etc/FreeRDP/certificates.json /etc/FreeRDP/settings-defaults-client.json)
+
+# Prints the first system policy file present, and succeeds if there is one.
+system_policy() {
+  local f
+  for f in "${FREERDP_SYSTEM_POLICY[@]}"; do
+    if [[ -e $f || -L $f ]]; then printf '%s' "$f"; return 0; fi
+  done
+  return 1
+}
+
+# Prepares the home and prints the environment that points FreeRDP at it.
+# 1 = the home could not be prepared, 5 = a system policy is present. The
+# cleanup is checked, not assumed: a store that outlived rm (a read-only file
+# system, a directory that is not ours) would still vouch for a certificate.
 freerdp_env() {
-  local trust=$FREERDP_HOME/freerdp
-  mkdir -p "$trust" || return 1
-  rm -rf -- "$trust/certs" "$trust/server" "$trust/known_hosts" "$trust/known_hosts2" \
-    "$FREERDP_HOME/no-ca" "$FREERDP_HOME/no-ca.pem"
-  mkdir -p "$FREERDP_HOME/no-ca" && : >"$FREERDP_HOME/no-ca.pem" || return 1
+  system_policy >/dev/null && return 5
+  local trust=$FREERDP_HOME/freerdp p
+  local -a gone=("$trust/certs" "$trust/server" "$trust/known_hosts" "$trust/known_hosts2"
+    "$trust/certificates.json" "$trust/settings-defaults-client.json"
+    "$FREERDP_HOME/no-ca" "$FREERDP_HOME/no-ca.pem")
+  mkdir -p -- "$trust" || return 1
+  rm -rf -- "${gone[@]}" 2>/dev/null
+  for p in "${gone[@]}"; do
+    if [[ -e $p || -L $p ]]; then return 1; fi
+  done
+  mkdir -- "$FREERDP_HOME/no-ca" && : >"$FREERDP_HOME/no-ca.pem" || return 1
+  [[ -z $(ls -A -- "$FREERDP_HOME/no-ca") && ! -s $FREERDP_HOME/no-ca.pem ]] || return 1
   printf '%s\n' "XDG_CONFIG_HOME=$FREERDP_HOME" \
     "SSL_CERT_FILE=$FREERDP_HOME/no-ca.pem" "SSL_CERT_DIR=$FREERDP_HOME/no-ca"
+}
+
+# FreeRDP's output goes through this rather than straight into a file: the
+# first 64 KiB are kept for reading verdicts from, and the rest is read and
+# discarded, so a session that keeps logging (it does, for as long as it runs)
+# never grows a file, and FreeRDP never blocks on a full pipe. Measured, so
+# the obvious tools are not used: GNU head -c holds what it has read until a
+# whole block or the end arrives (a verdict line would wait for more output),
+# and dd with a block size counts every short read as a whole block (FreeRDP
+# writes line by line, so a 64 KiB count ran out after sixteen lines). dd bs=1
+# is both exact and immediate, and FreeRDP's few kilobytes cost nothing.
+LOG_CAP=65536
+capped_log() {
+  dd bs=1 count="$LOG_CAP" status=none >"$1"
+  exec cat >/dev/null
 }
 
 # One argument per line, to be piped into /args-from:stdin. A value holding a
@@ -350,9 +395,18 @@ reachable() {
 REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|ACCESS_DENIED|AUTHENTICATION_FAILED)"
 # The certificate is not the pinned one. FreeRDP aborts the TLS handshake
 # within milliseconds, before CredSSP sends anything, but does not always exit
-# afterwards, so this has to be matched rather than waited out: a connection
-# still running after the watch window counts as authenticated.
+# afterwards, so this has to be matched rather than waited out.
 CERT_REFUSED_RE="ERRCONNECT_TLS_CONNECT_FAILED|certificate not trusted"
+# The login itself, from FreeRDP's connection states (logged with
+# WLOG_FILTER=com.freerdp.core.rdp:DEBUG, which never includes a password).
+# Leaving NLA for the next state is the machine accepting the credentials:
+# CredSSP checks them before the session exists. Going from negotiation
+# straight to the session means the machine does not use NLA, so nothing
+# checked the password before it was handed over, and success cannot be known.
+AUTH_OK_RE="CONNECTION_STATE_NLA --> CONNECTION_STATE_MCS_CREATE_REQUEST"
+NO_NLA_RE="CONNECTION_STATE_NEGO --> CONNECTION_STATE_MCS_CREATE_REQUEST"
+# How long to wait for one of the verdicts, in quarter seconds.
+WATCH_STEPS=120
 # What FreeRDP logs about a certificate it refused: its SHA-256 fingerprint.
 FINGERPRINT_RE='remote host is ([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}'
 
@@ -363,18 +417,19 @@ FINGERPRINT_RE='remote host is ([0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}'
 # nothing after the handshake happens; setsid takes the controlling terminal
 # away and FREERDP_ASKPASS is unset, so nothing can ask for a real password
 # either. 2 = cannot reach the host, 1 = no certificate came back, 4 = the
-# FreeRDP home could not be prepared.
+# FreeRDP home could not be prepared, 5 = a system policy is present.
 probe_fingerprint() {
   reachable || return 2
-  local log fp
+  local log fp envlines rc
+  envlines=$(freerdp_env); rc=$?
+  ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
   log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
   local -a certopts trustenv
   mapfile -t certopts < <(cert_args "")
-  mapfile -t trustenv < <(freerdp_env)
-  ((${#trustenv[@]})) || { rm -f "$log"; return 4; }
+  mapfile -t trustenv <<<"$envlines"
   setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
     /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
-    /auth-pkg-list:none,ntlm +auth-only </dev/null >"$log" 2>&1
+    /auth-pkg-list:none,ntlm +auth-only </dev/null 2>&1 | capped_log "$log"
   fp=$(grep -oE "$FINGERPRINT_RE" "$log" | head -1)
   rm -f "$log"
   fp=${fp##* }
@@ -412,9 +467,13 @@ confirm_fingerprint() {
 }
 
 # Start the real session and watch it just long enough to tell whether the login
-# was accepted. 0 = connected, 1 = refused, 2 = could not reach the host,
-# 3 = the machine's certificate is not the pinned one, 4 = Omaprox's FreeRDP
-# home could not be prepared (see freerdp_env), so nothing was started.
+# was accepted. 0 = the machine accepted the login (NLA), 1 = refused,
+# 2 = could not reach the host, 3 = the machine's certificate is not the pinned
+# one, 4 = Omaprox's FreeRDP home could not be prepared (see freerdp_env) and
+# 5 = a system FreeRDP policy is present, so nothing was started for either,
+# 6 = connected to a machine that does not use NLA, so the password was never
+# checked, 7 = still connecting with no verdict after the watch window,
+# 8 = FreeRDP ended without a verdict. Only 0 is a login worth remembering.
 #
 # There is deliberately no separate +auth-only probe. Authenticating, dropping
 # the connection and immediately reconnecting makes Windows spend a minute or
@@ -422,10 +481,14 @@ confirm_fingerprint() {
 # hangs there. Connecting once and reading the outcome as it happens costs
 # nothing and keeps the session instant.
 #
-# A rejection lands within a second or two, so a connection still healthy after
-# the watch window is a connection that authenticated.
 launch_watched() {
   reachable || return 2
+
+  # Trust first: nothing, the password included, is written anywhere before
+  # the pin is known to be the only thing that can accept a certificate.
+  local envlines rc
+  envlines=$(freerdp_env); rc=$?
+  ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
 
   local tmpbase=${XDG_RUNTIME_DIR:-/tmp}
   local log args_file waited=0
@@ -441,36 +504,58 @@ launch_watched() {
   emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 1; }
 
   # setsid so the session survives this script and the terminal that ran it.
-  # The shell records its pid and then becomes xfreerdp3 (exec keeps the pid),
-  # so a session refused at the handshake can be ended rather than left behind.
+  # The shell records FreeRDP's own pid, so a session refused at the handshake
+  # can be ended rather than left behind, and one that ended can be told from
+  # one still connecting. The args file is opened on fd 3 and its name removed
+  # at once; FreeRDP reads it as stdin (named explicitly, since a background
+  # job's stdin would otherwise be /dev/null). Its output goes through
+  # capped_log, so the log stops at LOG_CAP however long the session runs.
+  # The wrapper itself holds nothing of the caller's: it waits for the session
+  # with its own stdio on /dev/null, so a terminal or pipe that started this
+  # script is not kept open by it.
   local pidfile
   pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
   local -a trustenv
-  mapfile -t trustenv < <(freerdp_env)
-  if ((${#trustenv[@]} == 0)); then rm -f "$log" "$args_file" "$pidfile"; return 4; fi
-  setsid env "${trustenv[@]}" bash -c 'echo $$ >"$3"; exec 0<"$1"; rm -f "$1"; exec xfreerdp3 /args-from:stdin >"$2" 2>&1' \
-    _ "$args_file" "$log" "$pidfile" &
+  mapfile -t trustenv <<<"$envlines"
+  setsid env "${trustenv[@]}" WLOG_FILTER=com.freerdp.core.rdp:DEBUG \
+    LOG_CAP="$LOG_CAP" bash -c '
+      exec 3<"$1"; rm -f "$1"
+      xfreerdp3 /args-from:stdin <&3 3<&- \
+        > >(dd bs=1 count="$LOG_CAP" status=none >"$2"; exec cat >/dev/null) 2>&1 &
+      echo $! >"$3"
+      exec 3<&-
+      wait' _ "$args_file" "$log" "$pidfile" </dev/null >/dev/null 2>&1 &
 
-  while ((waited < 24)); do
+  local pid="" verdict=7
+  while ((waited < WATCH_STEPS)); do
+    [[ -n $pid ]] || { pid=$(<"$pidfile"); [[ $pid =~ ^[0-9]+$ ]] || pid=""; }
     if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then
-      local pid
-      pid=$(<"$pidfile")
-      [[ $pid =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null
-      rm -f "$log" "$args_file" "$pidfile"
-      return 3
+      [[ -n $pid ]] && kill "$pid" 2>/dev/null
+      verdict=3; break
     fi
-    if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then
-      rm -f "$log" "$args_file" "$pidfile"
-      return 1
+    if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1; break; fi
+    if grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0; break; fi
+    if grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6; break; fi
+    if [[ -n $pid ]] && ! kill -0 "$pid" 2>/dev/null; then
+      # One last look, for a verdict written just before it ended: FreeRDP
+      # exits straight after refusing a certificate, and the log writer may
+      # still be flushing its last lines.
+      sleep 0.3
+      if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then verdict=3
+      elif grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1
+      elif grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0
+      elif grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6
+      else verdict=8; fi
+      break
     fi
     sleep 0.25
     ((waited++))
   done
 
-  # The log is dropped, not read further: the session owns the descriptor and
-  # keeps writing to it for as long as it runs.
+  # The log is dropped, not read further: capped_log keeps the session's
+  # output from growing it, and the name goes now.
   rm -f "$log" "$args_file" "$pidfile"
-  return 0
+  return "$verdict"
 }
 
 # Every question is prefilled with the current answer and takes Enter for
@@ -567,7 +652,10 @@ if [[ ! -t 0 ]]; then
     set_schema
     # A saved password only goes to a certificate you confirmed. With no pin for
     # this address it is not even read: the terminal below asks first.
-    PIN=$(lookup_pin) || PIN=""
+    # Nor while a system FreeRDP policy could accept a certificate in the pin's
+    # place: the terminal below says why nothing is sent.
+    PIN=""
+    system_policy >/dev/null || { PIN=$(lookup_pin) || PIN=""; }
     PASSWORD=""
     if [[ -n $PIN ]]; then PASSWORD=$(lookup_password) || PASSWORD=""; fi
     if [[ -n $PASSWORD ]]; then
@@ -575,8 +663,9 @@ if [[ ! -t 0 ]]; then
       DOMAIN=$(attribute domain) || DOMAIN=""
       launch_watched "$USERNAME" "$PASSWORD" "$DOMAIN" "$PIN"
       case $? in
-        0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # connected, migrate any legacy entry
-        2|3|4) ;;             # host down, certificate changed or no FreeRDP home — the terminal says which; the password is not the problem
+        0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # login accepted, migrate any legacy entry
+        6|7) exit 0 ;;        # session up, login not confirmed: nothing saved, nothing forgotten
+        2|3|4|5|8) ;;         # host down, certificate changed, no FreeRDP home, system policy or no verdict — the terminal says which; the password is not the problem
         *) forget ;;          # refused — stop trying them and ask again
       esac
     fi
@@ -650,6 +739,24 @@ not_trusted() {
   exit 1
 }
 
+# A system FreeRDP policy could accept a certificate in the pin's place, so no
+# connection is made while one exists: no password is read or sent.
+policy_blocks() {
+  local f
+  f=$(system_policy) || return 0
+  echo
+  echo "  FreeRDP on this computer has a system-wide certificate policy:"
+  echo "    $f"
+  echo "  FreeRDP applies it before Omaprox's pin, so it could accept a certificate"
+  echo "  you never confirmed. Omaprox will not connect while it is there."
+  echo "  Nothing was sent to $ADDRESS."
+  echo
+  read -rp "  press enter to close "
+  exit 1
+}
+
+policy_blocks
+
 SKIP_ASK=0
 for attempt in 1 2 3; do
   ((SKIP_ASK)) || ask "$USERNAME" "$DOMAIN"
@@ -665,6 +772,7 @@ for attempt in 1 2 3; do
       0) echo "done" ;;
       2) unreachable; continue ;;
       4) home_unusable ;;
+      5) policy_blocks ;;
       *)
         echo "none"
         echo
@@ -691,6 +799,29 @@ for attempt in 1 2 3; do
         || echo "  Could not save to the keyring."
       [[ -n $WEBPAGE ]] && echo "  Web button for $LABEL opens $WEBPAGE."
       exit 0
+      ;;
+    6)
+      echo "connected"
+      echo "  $ADDRESS does not use Network Level Authentication, so it did not check"
+      echo "  the password before the session started. It was not saved: Omaprox only"
+      echo "  keeps a password the machine has accepted."
+      exit 0
+      ;;
+    7)
+      echo "still connecting"
+      echo "  No answer about the login after $((WATCH_STEPS / 4)) seconds, so the password was not saved."
+      exit 0
+      ;;
+    8)
+      echo "ended"
+      echo
+      echo "  The connection ended before the login was confirmed. Nothing was saved."
+      echo
+      read -rp "  press enter to close "
+      exit 1
+      ;;
+    5)
+      policy_blocks
       ;;
     2)
       unreachable
