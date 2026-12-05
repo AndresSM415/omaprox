@@ -529,6 +529,63 @@ function readAgentAddress(raw) {
 
 // ---------------------------------------------------------------- console
 
+// Local files are read by size-capped processes, never whole. The token file
+// holds two short lines and the stores a line per guest, so anything far
+// larger is not what it should be, and reading it all into the desktop shell
+// would be the cost of finding that out. A file over its cap is reported, not
+// read; a read that finds it grew since is discarded the same way.
+var MAX_TOKEN_BYTES = 4096;
+var MAX_STORE_BYTES = 65536;
+
+// One stat of every file the plugin reads, polled instead of watched: the
+// metadata says whether a file is there, what kind of file it is and whether
+// it changed, without opening it. The fields are separated by \037, which no
+// path the settings hold contains; a file that is missing gets no line.
+/** @param {string[]} paths @returns {string[]} */
+function statCommand(paths) {
+  return ["stat", "-L", "--printf=%n\\037%F\\037%s\\037%.9Y\\037%i\\037%a\\n", "--"].concat(paths);
+}
+
+/**
+ * @param {string} text what statCommand printed
+ * @returns {Record<string, {regular: boolean, size: number, mode: number, signature: string}>}
+ */
+function parseFileStat(text) {
+  /** @type {Record<string, {regular: boolean, size: number, mode: number, signature: string}>} */
+  var out = {};
+  var lines = String(text || "").split("\n");
+  for (var i = 0; i < lines.length; i++) {
+    var f = lines[i].split("\u001f");
+    if (f.length !== 6 || f[0] === "") continue;
+    var size = Number(f[2]);
+    var mode = parseInt(f[5], 8);
+    if (!(size >= 0) || isNaN(mode)) continue;
+    out[f[0]] = {
+      regular: f[1] === "regular file" || f[1] === "regular empty file",
+      size: size,
+      mode: mode,
+      // What changes when the file does: an edit changes size or time, and the
+      // helpers' write-then-rename changes the inode.
+      signature: [f[1], f[2], f[3], f[4]].join("|")
+    };
+  }
+  return out;
+}
+
+// The size of text in UTF-8 bytes, which is what the caps count.
+/** @param {string} text @returns {number} */
+function utf8Length(text) {
+  return unescape(encodeURIComponent(String(text))).length;
+}
+
+// Reads at most max + 1 bytes, so a result longer than max means the file is
+// over its cap. timeout ends a read that would block: a FIFO swapped in for the
+// file after it was checked never gets the shell waiting on it.
+/** @param {string} path @param {number} max @returns {string[]} */
+function boundedRead(path, max) {
+  return ["timeout", "2", "head", "-c", String(max + 1), "--", path];
+}
+
 // Where a console session should point. In priority order: an explicit
 // override, then whatever the guest itself told us, then the guest's name —
 // which is a working hostname on any network with sane DNS, and a clearer

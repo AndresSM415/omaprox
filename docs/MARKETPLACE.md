@@ -64,7 +64,13 @@ that does.
   - A stock Proxmox is verified against its cluster CA (`Api.curlConfig`).
 - **RDP and SSH identities are confirmed by the user once, then enforced.**
   - *RDP:* FreeRDP runs with a pinned SHA-256 fingerprint, in an isolated home
-    with no other trust sources (`omaprox-rdp`).
+    with no other trust sources (`omaprox-rdp`). The cleanup of that home is
+    checked, and nothing starts while a system FreeRDP policy
+    (`/etc/FreeRDP/certificates.json`, `settings-defaults-client.json`) could
+    accept a certificate in the pin's place.
+  - *RDP passwords:* saved only when the machine accepted them over NLA, read
+    from FreeRDP's own connection states; a running session alone proves
+    nothing.
   - *SSH:* `StrictHostKeyChecking=yes`. An unknown key is shown and confirmed
     before any login (`omaprox-ssh`).
   - Rule: any non-interactive SSH probe must set `ForwardAgent=no`,
@@ -77,6 +83,12 @@ that does.
   - **Items:** capped while parsing, before anything is sorted or kept. A byte
     cap alone isn't accepted as the bound. *Where:* `Model.lowest` in
     `Model.splitResources`.
+  - **Local files:** polled with one `stat`, never watched or read whole.
+    *Where:* `Api.statCommand`/`Api.boundedRead` in `Service.qml`: the token
+    is read up to 4 KiB, a store up to 64 KiB, and the CA only checked to be
+    there.
+  - **Logs:** FreeRDP's output is capped at 64 KiB and the rest discarded
+    while the session runs (`capped_log` in `omaprox-rdp`).
   - **Text input:** nothing reads the clipboard unbounded. *Where:* the filter
     is a plain line fed by keys, not a text field, and paste takes at most 256
     bytes within two seconds (`filterPaste` in `Panel.qml`). Any future text

@@ -30,6 +30,34 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   sample server, each of those four sources accepted a certificate the pin did
   not match: the system CA file and folder, FreeRDP's own CA folder, and its
   certificate store.
+- **…and the system policy can't override it** (review of 0.3.6). FreeRDP
+  reads `/etc/FreeRDP/certificates.json` before anything else: `ignore`, or a
+  listed hash, accepts a certificate whatever the pin says (measured: the same
+  wrong certificate, refused without the file, connected with
+  `{"ignore": true}`). `settings-defaults-client.json` there can switch
+  checking off too. The path is compiled in (`freerdp_GetConfigFilePath(TRUE,
+  …)`) and no variable moves it, so the helper refuses to start FreeRDP, or
+  read a saved password, while either file exists. The home's own copies of
+  both are removed with the rest, and the cleanup is checked afterwards: a
+  store that survived `rm` stops the launch.
+- **A login counts only when NLA accepted it** (review of 0.3.6). With
+  `WLOG_FILTER=com.freerdp.core.rdp:DEBUG` FreeRDP logs its connection states
+  (no credentials in them). `CONNECTION_STATE_NLA --> …MCS_CREATE_REQUEST` is
+  the machine accepting the password; `…NEGO --> …MCS_CREATE_REQUEST` is a
+  machine without NLA, where nothing checked it. Only the first saves a
+  password. Measured against `freerdp-shadow-cli3` with a SAM file: right
+  password reached `ACTIVE`, wrong password stopped in `NLA` with
+  `ERRCONNECT_LOGON_FAILURE`.
+- **FreeRDP's log is capped** (review of 0.3.6). Output goes through `dd bs=1
+  count=65536` and then `cat >/dev/null`, so the file stops at 64 KiB while
+  the session keeps writing. Not `head -c`: GNU head holds what it read until
+  a block fills, so a verdict line sat unseen while FreeRDP was quiet. Not
+  `dd bs=4096 iflag=count_bytes`: it counts every short read as a block, and
+  FreeRDP writes line by line, so the count ran out after sixteen lines.
+- **Local files are polled and read capped** (review of 0.3.6). One `stat`
+  every three seconds covers the token, the CA and the two stores; a changed
+  file is read with `timeout 2 head -c N+1` (4 KiB for the token, 64 KiB for a
+  store), and the CA is never read, only checked to be a non-empty file.
 - **Console values never become shell code** (review of 0.3.5). Defaults run
   as argv through `"$@"`. Templates quote each value for where it sits —
   bare, in double quotes, in single quotes (`Api.renderCommand`) — so every
@@ -101,22 +129,23 @@ Things that cost time here, recorded so they do not cost it twice:
 - **FreeRDP's exit status does not tell you why it failed.** Wrong password
   gives 134 and an unreachable host gives 141 — both signal codes from an
   abort, not answers. The `ERRCONNECT_*` token in the output is the real signal.
-- **Do not infer success from FreeRDP's log.** `+auth-only` reports a *cancelled
-  connection* when it tears the link down after a login that worked, which
-  pattern-matches as a failure and made correct passwords look like an
-  unreachable host. Check the port yourself with a TCP connect, then treat only
-  an explicit `LOGON_FAILURE`/`ACCESS_DENIED`-class token as bad credentials and
-  everything else as fine.
+- **Read `+auth-only` carefully.** It reports a *cancelled connection* when it
+  tears the link down after a login that worked, which pattern-matches as a
+  failure and made correct passwords look like an unreachable host. Check the
+  port yourself with a TCP connect. For a real session, read the connection
+  states instead (see "A login counts only when NLA accepted it").
 - **Do not verify with `+auth-only` and then connect for real.** Authenticating,
   dropping the connection and immediately reconnecting makes Windows take a
   minute or more to admit the second one — the desktop opens as a black window
   and hangs there, where a single connection is instant. Connect once and read
-  the outcome from that connection as it happens: a rejection lands in about
-  half a second, so anything still healthy after a few seconds authenticated.
+  the outcome from that connection's own states as it happens. A connection
+  that is merely still running is not proof of a login.
+- **FreeRDP 3.33 ends itself with SIGTERM after refusing a certificate**
+  (exit 143), straight after printing the refusal, so the helper waits for the
+  log writer briefly and checks every verdict once more when FreeRDP is gone.
 - **`FileView` cannot watch a file in a directory that does not exist.**
   `QFileSystemWatcher::addPath` fails silently on a missing directory and never
-  retries, so a plugin enabled before its config directory existed watches
-  nothing forever. Create the directory first.
+  retries. One more reason the plugin now polls with `stat` instead.
 
 ## Checks
 

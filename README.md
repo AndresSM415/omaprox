@@ -65,8 +65,10 @@ chmod 600 ~/.config/omaprox/token
 The first line is any node in the cluster — `pve01.lan`, `10.0.20.2` and
 `https://pve01.lan:8006` all work; the scheme defaults to `https` and the
 port to `8006`. `http://` is refused: the token travels with every request,
-so it only ever goes over HTTPS. The second line is your token. The file is watched, so
-editing it takes effect without a restart.
+so it only ever goes over HTTPS. The second line is your token. Omaprox checks
+the file every few seconds, so editing it takes effect without a restart. A
+file over 4 KiB, or one that is not a regular file, is reported rather than
+read.
 
 The token lives in a file rather than in `shell.json` on purpose:
 `shell.json` is a config file people paste into issues and copy between
@@ -170,6 +172,11 @@ and saves the password to your login keyring. Later connections go straight
 to the desktop. A saved password the server rejects is deleted and asked
 for again.
 
+A password is only saved once the machine has accepted it, which Omaprox
+learns from Network Level Authentication (NLA): Windows checks the
+credentials before the session starts. A machine without NLA never says
+whether a password was right, so the session opens but nothing is saved.
+
 Before the password goes anywhere, the first connection to an address shows
 the machine's certificate fingerprint and asks you to confirm it, with the
 PowerShell line that prints the same fingerprint on the Windows machine. A
@@ -181,6 +188,11 @@ A saved password is only ever used with a pinned certificate.
 FreeRDP runs with a home of Omaprox's own (`~/.config/omaprox/freerdp`), so
 nothing in your usual FreeRDP setup can vouch for a machine in place of its
 pin. A server that hands out RDP licences gives that home a new one, once.
+FreeRDP also reads a system-wide policy before any of that:
+`/etc/FreeRDP/certificates.json` or `/etc/FreeRDP/settings-defaults-client.json`
+can accept a certificate whatever the pin says. While either exists, Omaprox
+does not open Windows consoles at all, and the helper says which file is in
+the way.
 
 Every question is prefilled with the current answer and takes Enter for
 "keep it", the address included — an address the panel resolved is still a

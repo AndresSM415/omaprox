@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load, plain } from "./load.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const Api = load("Api.js");
 
@@ -149,4 +153,42 @@ test("command templates: each value quoted for where it sits, unknown placeholde
   assert.equal(Api.renderCommand("x {rdpUser}", {}).script, "x ''");
   assert.notEqual(Api.renderCommand("x {name}", { name: "; rm -rf ~" }).error, "");
   assert.equal(Api.shellQuote("it's"), "'it'\\''s'");
+});
+
+test("local files: one stat for all of them, parsed by path; FIFOs and garbage are not regular files", () => {
+  const cmd = plain(Api.statCommand(["/a b/token", "-odd"]));
+  assert.deepEqual(cmd.slice(0, 2), ["stat", "-L"]);
+  assert.deepEqual(cmd.slice(-3), ["--", "/a b/token", "-odd"], "paths after --");
+  const parsed = Api.parseFileStat([
+    "/a b/token\u001fregular file\u001f120\u001f1796.5\u001f77\u001f600",
+    "/x/ca\u001fregular empty file\u001f0\u001f1.0\u001f8\u001f644",
+    "/x/fifo\u001ffifo\u001f0\u001f1.0\u001f9\u001f644",
+    "not a stat line", "/x/bad\u001fregular file\u001f-3\u001f1\u001f1\u001f644", "",
+  ].join("\n"));
+  assert.deepEqual(Object.keys(parsed).sort(), ["/a b/token", "/x/ca", "/x/fifo"]);
+  assert.equal(parsed["/a b/token"].regular, true);
+  assert.equal(parsed["/a b/token"].mode, 0o600);
+  assert.equal(parsed["/x/ca"].regular, true);
+  assert.equal(parsed["/x/fifo"].regular, false);
+});
+
+test("local files: a real stat notices a rewrite by rename, and reads stop at the cap", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omaprox-files-"));
+  const file = join(dir, "store");
+  writeFileSync(file, "101 = 10.0.0.5\n");
+  const stat = () => {
+    const cmd = Api.statCommand([file, join(dir, "missing")]);
+    return Api.parseFileStat(spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8" }).stdout);
+  };
+  const first = stat();
+  assert.equal(first[join(dir, "missing")], undefined, "a missing file has no entry");
+  writeFileSync(join(dir, "store.new"), "101 = 10.0.0.5\n");
+  renameSync(join(dir, "store.new"), file);
+  assert.notEqual(stat()[file].signature, first[file].signature, "same size, new inode");
+  writeFileSync(file, "x".repeat(10000));
+  const read = Api.boundedRead(file, 4096);
+  const out = spawnSync(read[0], read.slice(1), { encoding: "utf8" });
+  assert.equal(out.stdout.length, 4097, "max + 1 bytes, so over the cap shows");
+  assert.equal(Api.utf8Length("é"), 2);
+  rmSync(dir, { recursive: true, force: true });
 });

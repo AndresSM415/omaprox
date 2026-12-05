@@ -248,117 +248,142 @@ Item {
 
   // ------------------------------------------------------------- credentials
 
-  // Quickshell's FileView watches the file *and its parent directory* so it
-  // notices the file being created, not just edited — but QFileSystemWatcher's
-  // addPath() fails silently on a directory that does not exist yet, with no
-  // signal ever fired. A widget enabled before `~/.config/omaprox/` exists
-  // watches nothing, forever, no matter what gets written into it later — only
-  // a full shell restart rebuilds the watcher and notices. Creating the
-  // directory before the FileView below is constructed is what makes the
-  // watcher have something to attach to in the first place.
-  Process {
-    id: ensureCredentialDir
-    running: true
-    command: ["mkdir", "-p", root.credentialsPath.slice(0, root.credentialsPath.lastIndexOf("/"))]
-  }
+  // The token file, the cluster CA and the two stores are polled, not watched.
+  // One stat every three seconds says whether each is there, what kind of file
+  // it is and whether it changed, without opening any of them. Only a changed
+  // token file or store is read, and then by a capped read (Api.boundedRead),
+  // never whole. The CA is not read at all: curl reads it, so knowing it is
+  // there is all this needs. Polling also does away with the watcher's blind
+  // spots: a file whose directory did not exist yet, and an editor that saves
+  // by renaming a new file over the old one.
+  property var fileSignatures: ({})
 
-  FileView {
-    id: credentialFile
-    path: root.credentialsPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      root.applyCredentials(text())
-      credentialPerms.running = true
-    }
-    onLoadFailed: {
-      root.credentialsLoaded = true
-      root.credentialWarning = ""
-      root.token = ""
-      // The host has to go too. It came out of the file that just stopped
-      // existing, and leaving it behind made the setup panel report a host it
-      // could no longer justify — with a tick next to it.
-      root.credentialHost = ""
-      root.credentialError = "no token file at " + root.credentialsPath
-    }
-  }
-
-  // Checked every time the token file loads, so fixing the mode clears the
-  // warning on the next save. The path is an argument, never part of a command
-  // string, and `--` keeps a path that starts with a dash a path.
-  Process {
-    id: credentialPerms
-    command: ["stat", "-c", "%a", "--", root.credentialsPath]
-    stdout: StdioCollector { id: permOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      var mode = exitCode === 0 ? parseInt(String(permOut.text || "").trim(), 8) : NaN
-      // 63 is 0o077: any bit for group or others.
-      root.credentialWarning = !isNaN(mode) && (mode & 63) !== 0
-        ? "The token file can be read by other users. Run: chmod 600 " + root.credentialsPath
-        : ""
-    }
-  }
-
-  // The cluster CA, if it has been copied next to the token file. Watched, so
-  // copying it in fixes a panel that is showing the certificate steps without
-  // a restart: the next request goes out verified against it straight away.
-  // Its directory is the token's, which ensureCredentialDir has created.
-  FileView {
-    id: defaultCaFile
-    path: root.defaultCaPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      root.defaultCaPresent = true
-      root.refresh()
-    }
-    onLoadFailed: root.defaultCaPresent = false
-  }
-
-  // Same watcher-on-a-missing-directory hazard as the token file above, and
-  // the same fix: create the directory before the FileView below is built.
-  Process {
-    id: ensureAddressStoreDir
-    running: true
-    command: ["mkdir", "-p", root.addressStorePath.slice(0, root.addressStorePath.lastIndexOf("/"))]
-  }
-
-  FileView {
-    id: addressStoreFile
-    path: root.addressStorePath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.resolvedAddresses = Api.parseAddressStore(text())
-    // Absence is the normal state until the first console helper writes to
-    // it — nothing to report, just nothing stored yet.
-    onLoadFailed: root.resolvedAddresses = ({})
-  }
-
-  // Same file shape, same parser, same "absence is normal" — a URL is a value
-  // keyed by vmid exactly as an address is.
-  FileView {
-    id: webPageStoreFile
-    path: root.webPageStorePath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.webPages = Api.parseAddressStore(text())
-    onLoadFailed: root.webPages = ({})
-  }
-
-  // Belt and suspenders for the watcher gap above: even with the directory
-  // pre-created, a token file written by an editor that saves via a temporary
-  // file and renames it over the original can still slip past inotify. Retried
-  // reload is cheap — one stat of a file a few hundred bytes long — and stops
-  // itself the moment a token is actually loaded.
   Timer {
-    interval: 4000
+    interval: 3000
     repeat: true
-    running: root.credentialsLoaded && root.token === ""
-    onTriggered: credentialFile.reload()
+    running: true
+    triggeredOnStart: true
+    onTriggered: if (!fileStat.running) fileStat.running = true
+  }
+
+  Process {
+    id: fileStat
+    command: Api.statCommand([root.credentialsPath, root.defaultCaPath,
+      root.addressStorePath, root.webPageStorePath])
+    stdout: StdioCollector { id: fileStatOut; waitForEnd: true }
+    // stat exits 1 when a file is missing, which is a normal state here; what
+    // it printed for the others is still right.
+    onExited: root.applyFileStat(Api.parseFileStat(fileStatOut.text))
+  }
+
+  function applyFileStat(stats) {
+    var seen = {}
+    var paths = [credentialsPath, defaultCaPath, addressStorePath, webPageStorePath]
+    for (var i = 0; i < paths.length; i++) {
+      var st = stats[paths[i]] || null
+      seen[paths[i]] = st ? st.signature : ""
+    }
+
+    var token = stats[credentialsPath] || null
+    // The mode is checked on every poll, so fixing it clears the warning
+    // within seconds. 63 is 0o077: any bit for group or others.
+    credentialWarning = token && (token.mode & 63) !== 0
+      ? "The token file can be read by other users. Run: chmod 600 " + credentialsPath
+      : ""
+    if (seen[credentialsPath] !== fileSignatures[credentialsPath]) {
+      if (!token) noCredentials("no token file at " + credentialsPath)
+      else if (!token.regular) noCredentials(credentialsPath + " is not a regular file")
+      else if (token.size > Api.MAX_TOKEN_BYTES) noCredentials(credentialsPath
+        + " is larger than " + Api.MAX_TOKEN_BYTES + " bytes, so it is not read")
+      else if (!readFile(tokenRead, credentialsPath, Api.MAX_TOKEN_BYTES))
+        seen[credentialsPath] = fileSignatures[credentialsPath]
+    }
+
+    var ca = stats[defaultCaPath] || null
+    var caPresent = !!ca && ca.regular && ca.size > 0
+    if (seen[defaultCaPath] !== fileSignatures[defaultCaPath]) {
+      defaultCaPresent = caPresent
+      // Copying the CA in fixes a panel showing the certificate steps without a
+      // restart: the next request goes out verified against it.
+      if (caPresent) refresh()
+    }
+
+    if (seen[addressStorePath] !== fileSignatures[addressStorePath]
+        && !readStore(stats[addressStorePath] || null, addressRead, addressStorePath, "resolvedAddresses"))
+      seen[addressStorePath] = fileSignatures[addressStorePath]
+    if (seen[webPageStorePath] !== fileSignatures[webPageStorePath]
+        && !readStore(stats[webPageStorePath] || null, webPageRead, webPageStorePath, "webPages"))
+      seen[webPageStorePath] = fileSignatures[webPageStorePath]
+
+    fileSignatures = seen
+  }
+
+  function noCredentials(reason) {
+    credentialsLoaded = true
+    token = ""
+    // The host goes too. It came out of a file that is no longer usable, and
+    // leaving it behind made the setup panel report a host it could no longer
+    // justify, with a tick next to it.
+    credentialHost = ""
+    credentialError = reason
+  }
+
+  // Absence is the normal state for a store until the first console helper
+  // writes to it: nothing to report, just nothing stored yet. An oversized one
+  // is treated the same way rather than read. Returns false only when a read
+  // was needed and could not start yet.
+  function readStore(st, reader, path, property) {
+    if (!st || !st.regular || st.size > Api.MAX_STORE_BYTES) {
+      root[property] = ({})
+      return true
+    }
+    return readFile(reader, path, Api.MAX_STORE_BYTES)
+  }
+
+  // A read still running is left to finish, and the caller keeps the old
+  // signature so the next poll asks again.
+  function readFile(reader, path, max) {
+    if (reader.running) return false
+    reader.max = max
+    reader.command = Api.boundedRead(path, max)
+    reader.running = true
+    return true
+  }
+
+  Process {
+    id: tokenRead
+    property int max: 0
+    stdout: StdioCollector { id: tokenReadOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var text = String(tokenReadOut.text || "")
+      if (exitCode !== 0) root.noCredentials("cannot read " + root.credentialsPath)
+      // Grew between the check and the read.
+      else if (Api.utf8Length(text) > max) root.noCredentials(root.credentialsPath
+        + " is larger than " + max + " bytes, so it is not read")
+      else root.applyCredentials(text)
+    }
+  }
+
+  Process {
+    id: addressRead
+    property int max: 0
+    stdout: StdioCollector { id: addressReadOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var text = String(addressReadOut.text || "")
+      root.resolvedAddresses = exitCode === 0 && Api.utf8Length(text) <= max
+        ? Api.parseAddressStore(text) : ({})
+    }
+  }
+
+  Process {
+    id: webPageRead
+    property int max: 0
+    stdout: StdioCollector { id: webPageReadOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var text = String(webPageReadOut.text || "")
+      root.webPages = exitCode === 0 && Api.utf8Length(text) <= max
+        ? Api.parseAddressStore(text) : ({})
+    }
   }
 
   function applyCredentials(text) {
