@@ -98,6 +98,10 @@ Item {
   // null. One at a time keeps every row's state readable and the answer to
   // "what is it doing" single.
   property var powerTask: null
+  // Which host and token power requests belong to. forgetPowerState() moves it
+  // on, and every power answer checks it, so nothing sent with one host or
+  // token is ever acted on, or followed up, with another.
+  property int powerSession: 0
 
   onHostChanged: root.forgetPowerState()
 
@@ -546,7 +550,9 @@ Item {
   function fetchPermissions() {
     if (!credentialsLoaded || token === "" || host === "" || hostError !== "") return
     if (permReq.running) return
+    var session = powerSession
     permReq.send(Api.permissionsUrl(host), function(exitCode, text) {
+      if (session !== root.powerSession) return
       // A transport failure keeps what was known; the cluster poll is what
       // reports the connection. A refusal means nothing is offered.
       if (exitCode !== 0) return
@@ -558,11 +564,20 @@ Item {
   }
 
   // A new token, a new host or a rejected token: whatever was allowed before
-  // is not known to be allowed now.
+  // is not known to be allowed now. An action in flight stops being watched:
+  // its answer and its task belong to the old host and token, so following
+  // them up would send the old task to the new host with the new token.
   function forgetPowerState() {
+    root.powerSession = root.powerSession + 1
     root.powerPerms = null
     root.powerPermsAt = 0
     root.powerConfirm = null
+    if (root.powerTask) {
+      var task = root.powerTask
+      taskTimer.stop()
+      root.powerTask = null
+      flashStatus("Stopped watching " + task.name + ": the host or token changed")
+    }
   }
 
   function canPower(guest) {
@@ -625,7 +640,9 @@ Item {
     var task = { key: Model.guestKey(guest), action: action, name: guest.name,
                  node: guest.node, upid: "", startedMs: Date.now() }
     root.powerTask = task
+    var session = powerSession
     var sent = powerReq.send(url, function(exitCode, text, errorText) {
+      if (session !== root.powerSession) return
       if (exitCode !== 0) { root.finishPower(false, root.curlFailure(exitCode, errorText)); return }
       var response = Api.parseResponse(text)
       if (!response.ok) {
@@ -635,8 +652,12 @@ Item {
         root.finishPower(false, response.error)
         return
       }
-      var upid = String(response.data || "")
+      var upid = response.data === undefined || response.data === null ? "" : String(response.data)
       if (upid === "") { root.finishPower(true, ""); return }
+      if (!Api.validUpid(upid, task.node)) {
+        root.finishPower(false, "Proxmox answered with a task id that is not one, so it is not followed")
+        return
+      }
       root.powerTask = { key: task.key, action: task.action, name: task.name,
                          node: task.node, upid: upid, startedMs: task.startedMs }
       taskTimer.start()
@@ -655,7 +676,9 @@ Item {
       return
     }
     if (taskReq.running) return
+    var session = powerSession
     taskReq.send(Api.taskStatusUrl(host, task.node, task.upid), function(exitCode, text) {
+      if (session !== root.powerSession || root.powerTask !== task) return
       if (exitCode !== 0) return
       var response = Api.parseResponse(text)
       if (!response.ok || !response.data || String(response.data.status) !== "stopped") return

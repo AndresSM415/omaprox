@@ -257,7 +257,9 @@ test("permissions: only propagating entries above the guest count", () => {
 
 test("power URLs: only known actions on plain guests become URLs", () => {
   assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
-  assert.equal(Api.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n%201/lxc/105/status/shutdown");
+  assert.equal(Api.powerUrl("pve", "n_1.lan", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n_1.lan/lxc/105/status/shutdown");
+  // A node that is not a plain name gets no URL at all, encoded or not.
+  assert.equal(Api.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "");
   for (const bad of ["delete", "stop", "constructor", "__proto__", "start/../../x", ""])
     assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, bad), "", bad);
   assert.equal(Api.powerUrl("pve", "n1", "storage", 202, "start"), "");
@@ -273,4 +275,23 @@ test("curl config: a POST has an empty body; a GET has no method line", () => {
   assert.match(post, /^data = ""$/m);
   assert.match(post, /^proto = "=https"$/m);
   assert.doesNotMatch(Api.curlConfig("t", "https://pve/x", {}), /^(request|data) =/m);
+});
+
+test("power: a task id is followed only if it is a UPID for the node the action went to", () => {
+  const ok = "UPID:pve:00253A31:0B8AD0A6:66C4F1F3:qmstart:100:root@pam!omaprox:";
+  assert.equal(Api.validUpid(ok, "pve"), true);
+  assert.equal(Api.validUpid(ok, "pve2"), false, "another node's task");
+  for (const bad of ["", null, 42, "UPID:pve:1:2:3:qmstart:100:root@pam", "UPID:pve:00:00:00:qm/start:100:root@pam:",
+    "UPID:pve:00:00:00:qmstart:../..:root@pam:", "UPID:pve:zz:00:00:qmstart:100:root@pam:", "x".repeat(300),
+    "UPID:pve:00:00:00:qmstart:100:root@pam:extra:", "UPID:pve:00:00:00:qmstart:100:root pam:"]) {
+    assert.equal(Api.validUpid(bad, "pve"), false, JSON.stringify(bad));
+  }
+  assert.equal(Api.validUpid(ok.replace(":pve:", ":..:"), ".."), false, "the node itself must be a plain name");
+});
+
+test("power: a node that is not a plain name gets no URL", () => {
+  assert.notEqual(Api.powerUrl("pve.lan", "pve", "qemu", 101, "start"), "");
+  for (const node of ["..", ".", "a/b", "pve%2f..", "-x", "pve x", ""]) {
+    assert.equal(Api.powerUrl("pve.lan", node, "qemu", 101, "start"), "", JSON.stringify(node));
+  }
 });

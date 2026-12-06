@@ -238,6 +238,9 @@ function powerUrl(host, node, vtype, vmid, action) {
   if (!Object.prototype.hasOwnProperty.call(POWER_ENDPOINTS, action)) return "";
   if (vtype !== "qemu" && vtype !== "lxc") return "";
   if (!/^\d+$/.test(String(vmid))) return "";
+  // The node is the cluster's word, and part of a path: held to the plain-name
+  // grammar, so not even a ".." (which curl would collapse) gets through.
+  if (!PLAIN_NAME.test(String(node))) return "";
   return (
     apiBase(host) +
     "/nodes/" +
@@ -249,6 +252,27 @@ function powerUrl(host, node, vtype, vmid, action) {
     "/status/" +
     POWER_ENDPOINTS[action]
   );
+}
+
+// A cluster name as Proxmox itself allows one: letters, digits, dots,
+// underscores and hyphens, starting with a letter or digit. Guest and node
+// names that fail it never reach a command or a request path.
+var PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// The task id a power action answers with comes from the server and goes into
+// the next request's path, so it has to be one: Proxmox's UPID shape
+// (UPID:node:pid:pstart:starttime:type:id:user:), for the node the action was
+// sent to, and of a sensible length.
+/** @param {any} upid @param {string} node @returns {boolean} */
+function validUpid(upid, node) {
+  var text = String(upid === undefined || upid === null ? "" : upid);
+  if (text.length > 200 || !PLAIN_NAME.test(String(node))) return false;
+  var parts = text.split(":");
+  return parts.length === 9 && parts[0] === "UPID" && parts[1] === String(node)
+    && /^[0-9A-Fa-f]{1,16}$/.test(parts[2]) && /^[0-9A-Fa-f]{1,16}$/.test(parts[3])
+    && /^[0-9A-Fa-f]{1,16}$/.test(parts[4]) && /^[A-Za-z0-9_-]+$/.test(parts[5])
+    && /^[A-Za-z0-9._-]*$/.test(parts[6]) && /^[A-Za-z0-9._@!-]+$/.test(parts[7])
+    && parts[8] === "";
 }
 
 // A power action answers at once with a task id (UPID); this is where to ask
@@ -750,8 +774,8 @@ function consoleValueError(values) {
   /** @type {Record<string, RegExp>} */
   var rules = {
     vmid: /^\d+$/,
-    name: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    node: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+    name: PLAIN_NAME,
+    node: PLAIN_NAME,
   };
   for (var key in values) {
     if (!Object.prototype.hasOwnProperty.call(values, key)) continue;
