@@ -92,6 +92,13 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   `Api.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
   and never reachable over IPC. Proxmox enforces the permission on every
   request regardless.
+- **Power answers belong to the host and token that sent them** (0.4.0). A
+  new host or token, or a rejected one, moves `powerSession` on; the action,
+  its task polling and the permissions fetch each drop an answer from an older
+  session, and a running action stops being watched (measured in a VM: no
+  task request went out under either token once the change was noticed). The
+  task id must be a UPID for the node the action went to (`Api.validUpid`),
+  and a power URL's node must be a plain name (`Api.PLAIN_NAME`).
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 
