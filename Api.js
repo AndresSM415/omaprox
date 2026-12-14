@@ -543,7 +543,9 @@ var MAX_STORE_BYTES = 65536;
 // path the settings hold contains; a file that is missing gets no line.
 /** @param {string[]} paths @returns {string[]} */
 function statCommand(paths) {
-  return ["stat", "-L", "--printf=%n\\037%F\\037%s\\037%.9Y\\037%i\\037%a\\n", "--"].concat(paths);
+  // LC_ALL=C: %F is translated (fr_FR prints "fichier"), and parseFileStat
+  // matches the English names.
+  return ["env", "LC_ALL=C", "stat", "-L", "--printf=%n\\037%F\\037%s\\037%.9Y\\037%i\\037%a\\n", "--"].concat(paths);
 }
 
 /**

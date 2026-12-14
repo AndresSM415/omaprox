@@ -157,7 +157,7 @@ test("command templates: each value quoted for where it sits, unknown placeholde
 
 test("local files: one stat for all of them, parsed by path; FIFOs and garbage are not regular files", () => {
   const cmd = plain(Api.statCommand(["/a b/token", "-odd"]));
-  assert.deepEqual(cmd.slice(0, 2), ["stat", "-L"]);
+  assert.deepEqual(cmd.slice(0, 4), ["env", "LC_ALL=C", "stat", "-L"], "%F is translated, so stat runs in the C locale");
   assert.deepEqual(cmd.slice(-3), ["--", "/a b/token", "-odd"], "paths after --");
   const parsed = Api.parseFileStat([
     "/a b/token\u001fregular file\u001f120\u001f1796.5\u001f77\u001f600",
@@ -170,6 +170,19 @@ test("local files: one stat for all of them, parsed by path; FIFOs and garbage a
   assert.equal(parsed["/a b/token"].mode, 0o600);
   assert.equal(parsed["/x/ca"].regular, true);
   assert.equal(parsed["/x/fifo"].regular, false);
+});
+
+test("local files: a real stat reads a regular file as one under a translated locale", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omaprox-locale-"));
+  const file = join(dir, "token");
+  writeFileSync(file, "host = pve\n");
+  const cmd = Api.statCommand([file]);
+  // A system without the locale falls back to C and passes either way; one with
+  // it (fr_FR prints "fichier" for %F) is the case this guards.
+  const env = { ...process.env, LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8" };
+  const out = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", env });
+  assert.equal(Api.parseFileStat(out.stdout)[file]?.regular, true);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("local files: a real stat notices a rewrite by rename, and reads stop at the cap", () => {
