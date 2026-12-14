@@ -185,6 +185,38 @@ test("local files: a real stat reads a regular file as one under a translated lo
   rmSync(dir, { recursive: true, force: true });
 });
 
+// GNU gettext honours LANGUAGE under any locale but C, so stat's file types can
+// be translated without a translated locale installed, only coreutils' own
+// catalogue. Each language is tried until one actually translates %F; if none
+// does on this machine, the test says so instead of passing on nothing.
+function translatingEnv(file) {
+  for (const lang of ["C.UTF-8", "en_US.UTF-8"]) {
+    for (const language of ["fr", "de", "es", "pt_BR", "ja"]) {
+      const env = { ...process.env, LC_ALL: "", LANG: lang, LANGUAGE: language };
+      const raw = spawnSync("stat", ["-L", "--printf=%F", "--", file], { encoding: "utf8", env });
+      if (raw.status === 0 && raw.stdout !== "regular file") return { env, word: raw.stdout };
+    }
+  }
+  return null;
+}
+
+test("local files: a translated system still has its files read as files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "omaprox-language-"));
+  const file = join(dir, "token");
+  writeFileSync(file, "host = pve\n");
+  const found = translatingEnv(file);
+  if (!found) {
+    rmSync(dir, { recursive: true, force: true });
+    t.skip("no translated coreutils catalogue on this machine");
+    return;
+  }
+  const cmd = Api.statCommand([file]);
+  const out = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", env: found.env });
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(Api.parseFileStat(out.stdout)[file]?.regular, true,
+    "stat called a regular file " + JSON.stringify(found.word) + " and the plugin did not recognise it");
+});
+
 test("local files: a real stat notices a rewrite by rename, and reads stop at the cap", () => {
   const dir = mkdtempSync(join(tmpdir(), "omaprox-files-"));
   const file = join(dir, "store");
