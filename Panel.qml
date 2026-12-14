@@ -198,7 +198,7 @@ Panel {
         copy: "chmod 600 " + pve.credentialsPath })
     steps.push({
       kind: "note", key: "setup-perms", selectable: false,
-      name: "The token needs only VM.Audit, Sys.Audit and Datastore.Audit — the stock PVEAuditor role. A token that cannot stop a guest cannot stop one by accident."
+      name: "The token needs only VM.Audit, Sys.Audit and Datastore.Audit — the stock PVEAuditor role. A token that cannot stop a guest cannot stop one by accident. Add VM.PowerMgmt only if you want power actions."
     })
     // Selectable on purpose: Enter or a click opens the full guide, so the
     // panel can stay the short version of the instructions.
@@ -517,6 +517,13 @@ Panel {
   // it stops being something this can do correctly.
   onPinAvailableChanged: if (!pinAvailable) pinned = false
 
+  // A power action waiting for its yes is dropped by any key but `y`.
+  function dropPendingPower() {
+    if (pve.powerPending.action === "") return false
+    pve.cancelPower()
+    return true
+  }
+
   function copyCurrent() {
     var row = currentRow
     if (!row) return
@@ -616,6 +623,7 @@ Panel {
         selectedAddress: pve.selectedAddress,
         statusLoaded: pve.guestStatus.key !== "",
         rdpAvailable: pve.rdpAvailable,
+        powerAllowed: pve.powerAllowed,
         rows: root.rows.length,
         cursorIndex: root.cursorIndex,
         filter: root.filter
@@ -748,6 +756,7 @@ Panel {
       blocked: root.filtering
 
       onMoveRequested: function(dx, dy) {
+        if (root.dropPendingPower()) return
         // A readout has no cursor to move, but left is still how you get out
         // of one — it is the drill-down axis rather than cursor movement, and
         // swallowing the whole signal took `h`'s arrow twin with it.
@@ -758,12 +767,19 @@ Panel {
         if (!root.cursorActive) { root.cursorActive = true; return }
         root.moveCursor(dx, dy)
       }
-      onActivateRequested: if (root.cursorActive) root.activateCursor()
+      // Enter never confirms a power action: only `y` does, so a key pressed
+      // out of habit cannot take a guest down.
+      onActivateRequested: if (!root.dropPendingPower() && root.cursorActive) root.activateCursor()
       // Escape unwinds one level before it closes the panel, so it is never a
       // choice between losing your place and losing the panel.
-      onCloseRequested: if (!root.goBack()) root.close()
+      onCloseRequested: if (!root.dropPendingPower() && !root.goBack()) root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
+        if (pve.powerPending.action !== "") {
+          if (t === "y") pve.confirmPower()
+          else pve.cancelPower()
+          return
+        }
         if (t === "/") { root.filtering = true; Qt.callLater(function() { filterField.forceActiveFocus() }) }
         else if (t === "r") pve.refresh()
         else if (t === "t") root.openConsole()
@@ -771,6 +787,9 @@ Panel {
         else if (t === "c") root.copyCurrent()
         else if (t === "F") pve.forgetCredentials(root.actionGuest)
         else if (t === "p") root.togglePin()
+        // s S R z: power actions, in the guest view only and only when the
+        // token may use them (Service.powerKey says no otherwise).
+        else if (root.inGuest) pve.powerKey(t)
       }
 
       // Header pinned to the top, legend pinned to the bottom, list filling
@@ -927,6 +946,8 @@ Panel {
           // No "j/k move" in a detail view: it does nothing there now, and a
           // legend is a promise about which keys work.
           if (root.inNode) return "h back   t console   o web   c copy   r refresh"
+          if (root.inGuest && pve.powerPending.action !== "")
+            return "y confirm   any other key cancels"
           if (root.inGuest) {
             return "h back   t console   o web   c copy"
               + (root.canReset ? "   F reset" : "") + "   r refresh"
@@ -1021,7 +1042,7 @@ Panel {
               hasCursor: root.cursorActive && root.cursorIndex === rowItem.index
               // Link rows stay painted as selected: a permanent affordance
               // that the row is actionable, independent of the cursor.
-              current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy))
+              current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy || rowItem.rowData.power))
 
               Loader {
                 id: rowLoader
@@ -1527,6 +1548,7 @@ Panel {
 
     readonly property bool isLink: !!(note.row && note.row.link)
     readonly property bool isCopy: !!(note.row && note.row.copy)
+    readonly property bool isPower: !!(note.row && note.row.power)
 
     implicitHeight: noteText.implicitHeight + Style.spacing.lg
 
@@ -1539,7 +1561,8 @@ Panel {
       anchors.leftMargin: Style.space(8)
       anchors.rightMargin: Style.space(8)
       text: note.row ? String(note.row.name || "") : ""
-      color: note.isLink || note.isCopy ? root.foreground : root.dim
+      color: note.row && note.row.confirming ? root.urgent
+        : (note.isLink || note.isCopy || note.isPower ? root.foreground : root.dim)
       font.family: root.fontFamily
       font.pixelSize: Style.font.bodySmall
       wrapMode: Text.WordWrap
@@ -1548,12 +1571,18 @@ Panel {
     MouseArea {
       anchors.fill: parent
       hoverEnabled: true
-      cursorShape: note.isLink || note.isCopy ? Qt.PointingHandCursor : Qt.ArrowCursor
+      cursorShape: note.isLink || note.isCopy || note.isPower ? Qt.PointingHandCursor : Qt.ArrowCursor
       onEntered: root.setCursor(note.rowIndex)
       onClicked: {
         root.setCursor(note.rowIndex)
         if (note.isCopy) pve.copyToClipboard(note.row.copy, "command")
         else if (note.isLink) pve.openUrl(note.row.link)
+        // A click asks the same way the key does: a second click on the row
+        // that now asks the question is the yes.
+        else if (note.isPower) {
+          if (note.row.confirming) pve.confirmPower()
+          else { pve.cancelPower(); pve.requestPower(note.row.power) }
+        }
       }
     }
   }

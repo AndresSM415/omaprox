@@ -214,6 +214,55 @@ function agentInterfacesUrl(host, node, vmid) {
   );
 }
 
+// ---------------------------------------------------------------- power
+
+// What the token may do on one path, as Proxmox itself works it out: the
+// answer already folds in inheritance, pools and, for a privilege-separated
+// token, the intersection with its user. Any token may read its own.
+/** @param {string} host @param {string} path @returns {string} */
+function permissionsUrl(host, path) {
+  return apiBase(host) + "/access/permissions?path=" + encodeURIComponent(path);
+}
+
+/** @param {number|string} vmid @returns {string} */
+function guestAclPath(vmid) {
+  return "/vms/" + vmid;
+}
+
+// The answer is `{path: {privilege: propagate}}`, where the number is the
+// propagate flag rather than a yes or no: a privilege is held when it is
+// listed at all.
+/** @param {any} data @param {string} path @param {string} privilege @returns {boolean} */
+function hasPrivilege(data, path, privilege) {
+  if (!data || typeof data !== "object") return false;
+  var privs = Object.prototype.hasOwnProperty.call(data, path) ? data[path] : null;
+  return !!privs && typeof privs === "object"
+    && Object.prototype.hasOwnProperty.call(privs, privilege);
+}
+
+// Every change the panel can ask Proxmox for, and nothing else. The action
+// becomes part of a URL, so it is held to this list rather than passed through,
+// and so are the guest's type and id.
+var POWER_ACTIONS = ["start", "shutdown", "reboot", "suspend", "resume"];
+
+/** @param {string} host @param {string} node @param {string} vtype @param {number|string} vmid @param {string} action @returns {string} */
+function guestPowerUrl(host, node, vtype, vmid, action) {
+  if (POWER_ACTIONS.indexOf(action) < 0) return "";
+  if (vtype !== "lxc" && vtype !== "qemu") return "";
+  if (!/^\d+$/.test(String(vmid))) return "";
+  return (
+    apiBase(host) +
+    "/nodes/" +
+    encodeURIComponent(node) +
+    "/" +
+    vtype +
+    "/" +
+    vmid +
+    "/status/" +
+    action
+  );
+}
+
 // The web UI's deep link for one guest. Proxmox encodes the tree selection in
 // the fragment; everything after the type/vmid pair is positional state the UI
 // fills in itself.
@@ -290,7 +339,7 @@ function curlQuote(value) {
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-/** @param {string} token @param {string} url @param {{caCert?: string}} [options] @returns {string} */
+/** @param {string} token @param {string} url @param {{caCert?: string, post?: boolean}} [options] @returns {string} */
 function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -314,6 +363,9 @@ function curlConfig(token, url, options) {
   // is what caCert is for; without one, curl checks against the system's
   // trusted CAs, which covers a node behind a real certificate.
   if (opts.caCert) lines.push("cacert = " + curlQuote(opts.caCert));
+  // A power action is a POST with no parameters. The empty body gives it a
+  // Content-Length of 0; everything above applies to it unchanged.
+  if (opts.post === true) lines.push('request = "POST"', 'data = ""');
   // The status code is appended on its own line because Proxmox answers 401
   // with a body that is either empty or indistinguishable from a successful
   // one, so the body alone cannot tell a rejected token from an empty cluster.
