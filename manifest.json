@@ -5,7 +5,7 @@
   "version": "0.3.8",
   "author": "AndresSM415",
   "license": "MIT",
-  "description": "Read-only Proxmox VE dashboard in the Omarchy bar: every container and VM with a status LED, per-guest stats, and one key to a console.",
+  "description": "Proxmox VE dashboard in the Omarchy bar, read-only by default: every container and VM with a status LED, per-guest stats, and one key to a console.",
   "kinds": [
     "bar-widget"
   ],
@@ -15,7 +15,7 @@
   },
   "barWidget": {
     "displayName": "Omaprox",
-    "description": "Browse every LXC and QEMU guest on a Proxmox VE cluster with a status LED per row, drill into one for CPU, memory, disk and network, and open a console — pct enter for containers, SSH for Linux VMs, xfreerdp3 for Windows. Nothing in the panel starts, stops or reconfigures a guest.",
+    "description": "Browse every LXC and QEMU guest on a Proxmox VE cluster with a status LED per row, drill into one for CPU, memory, disk and network, and open a console — pct enter for containers, SSH for Linux VMs, xfreerdp3 for Windows. With the stock read-only token nothing in the panel starts, stops or reconfigures a guest; a token granted VM.PowerMgmt adds start, shut down, reboot, pause and resume, each asking before it takes a guest down.",
     "category": "System",
     "aliases": [
       "proxmox",

@@ -95,9 +95,30 @@ interface ModelState {
   showTemplates?: boolean
   filter?: string
   emptyMessage?: string
+  /** Power actions for the open guest; absent or not allowed hides them. */
+  power?: PowerState | null
   /** Guests and nodes past the per-response caps. */
   guestsLeftOut?: number
   nodesLeftOut?: number
+}
+
+/** Whether the open guest can be switched, and which action awaits its yes. */
+interface PowerState {
+  /** The guest key the permission was read for. */
+  key: string
+  allowed: boolean
+  /** The action waiting for confirmation, or "". */
+  pending: string
+}
+
+/** One thing Model.powerActions() offers for a guest in its current state. */
+interface PowerAction {
+  /** The status endpoint it posts to: start, shutdown, reboot, suspend, resume. */
+  action: string
+  label: string
+  key: string
+  /** Takes the guest down or holds it, so it asks first. */
+  confirm: boolean
 }
 
 /** One meter on a node row. */
@@ -139,6 +160,9 @@ interface Row {
   tone?: string
   link?: string
   copy?: string
+  /** A power action this row asks for, and whether it is waiting for its yes. */
+  power?: string
+  confirming?: boolean
   section?: string
   sectionTitle?: string
   index?: number

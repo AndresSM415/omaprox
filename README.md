@@ -2,16 +2,18 @@
 
 **[Live demo →](https://omaprox.andressm.com)** — every theme, no Proxmox required.
 
-A read-only Proxmox VE dashboard for the Omarchy 4 (Quattro) bar: every
+A Proxmox VE dashboard for the Omarchy 4 (Quattro) bar, read-only by default: every
 container and VM on your cluster with a status light, per-guest stats, and
 one key to a console — `pct enter` for containers, SSH for Linux VMs,
 `xfreerdp3` for Windows.
 
 ![The overview and one guest](preview.png)
 
-Omaprox is a dashboard, not a control panel. Nothing in it starts, stops,
-migrates, snapshots or reconfigures a guest, so it only ever needs a
-read-only API token.
+Omaprox is a dashboard first. With the read-only token the setup below
+creates, nothing in it starts, stops, migrates, snapshots or reconfigures a
+guest. Give the token `VM.PowerMgmt` as well and a guest's view gains start,
+shut down, reboot, pause and resume ([Power actions](#power-actions)), for
+exactly the guests you granted it on, and nothing else.
 
 ## Install
 
@@ -50,7 +52,7 @@ is missing.
 
   ![Granting the token the PVEAuditor role](docs/media/set-token-permission.png)
 
-`PVEAuditor` is read-only and covers exactly what Omaprox needs. A token
+`PVEAuditor` is read-only and covers everything Omaprox shows. A token
 that cannot stop a VM cannot stop a VM by accident — that is the point.
 
 **2. Write it to a file:**
@@ -112,6 +114,8 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `c` | copy the address |
 | `/` | search by name, vmid, node or OS |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
+| `s` | start a stopped guest, or resume a paused VM — [power actions](#power-actions) only |
+| `S` / `R` / `z` | shut down / reboot / pause a VM — asks first, `y` confirms |
 | `r` | refresh now |
 | `Tab` | move to the next bar panel |
 
@@ -141,6 +145,41 @@ a change in Omarchy's own `KeyboardPanel` — see `docs/PIN_FEATURE_HANDOFF.md`.
 well in monochrome themes: filled = running, hollow ring = stopped, dimmed =
 paused, red = something needs attention — a running guest over its memory
 threshold, a node offline, or a stopped guest with autostart on.
+
+## Power actions
+
+Off unless the token may use them. Omaprox asks Proxmox what the token holds
+on each guest it opens (`/access/permissions`, which any token can read for
+itself), and a guest's view shows a **POWER** section only where the answer
+includes `VM.PowerMgmt`. The stock `PVEAuditor` token never sees one.
+
+To turn them on, give the token that one privilege next to its `PVEAuditor`
+role. A role of its own keeps it to exactly that, where the built-in
+`PVEVMUser` would add console, backup and CD-ROM rights too:
+
+- *Datacenter → Permissions → Roles → Create*: name `OmaproxPower`,
+  privilege `VM.PowerMgmt`.
+- *Datacenter → Permissions → Add → API Token Permission*: the same token,
+  role `OmaproxPower`, on `/vms` for every guest, or on `/vms/<vmid>` or a
+  pool for some of them. A token with *Privilege Separation* needs its user
+  to hold the role on that path too.
+
+| State | Offered | Key |
+|---|---|---|
+| stopped | Start | `s` |
+| running | Shut down, Reboot, and for a VM Pause | `S`, `R`, `z` |
+| paused VM | Resume | `s` |
+
+Starting and resuming go straight out. Shut down, reboot and pause ask first:
+the row turns into the question, and only `y`, or a second click on the row,
+sends it; any other key cancels. If the guest changes state in the meantime
+nothing is sent. Shut down is the clean ACPI shutdown, not a hard stop, and
+there is no hard stop here. Proxmox answers once the task is queued; the next
+refreshes show it happen.
+
+Power actions are only ever reached from the open panel. The IPC interface
+(`refresh`, `status`, `diagnose`, …) has none, so no script or keybinding can
+switch a guest through Omaprox.
 
 ## Consoles
 
