@@ -160,6 +160,7 @@ Panel {
 
   function reconcileRows() {
     var desired = root.rows
+    var moved = rowModel.count > desired.length
 
     for (var target = 0; target < desired.length; target++) {
       var wanted = desired[target]
@@ -171,6 +172,7 @@ Panel {
         }
       }
 
+      if (found !== target) moved = true
       if (found < 0) {
         rowModel.insert(target, { rowKey: wanted.key, rowData: wanted })
       } else {
@@ -181,6 +183,7 @@ Panel {
 
     if (rowModel.count > desired.length)
       rowModel.remove(desired.length, rowModel.count - desired.length)
+    if (moved) rowsMoved()
   }
 
   // Worked out by functions, which the change handlers below call too. In a
@@ -546,6 +549,25 @@ Panel {
   // double click on the row, landing on whatever the page has there.
   property double pageAt: 0
   readonly property int settleMs: 400
+
+  // When the rows last changed places, or the whole list did because a line
+  // above it came or went. A list that moves takes the guest under the mouse
+  // with it, and the click meant for that one lands on another. So a resting
+  // mouse no longer points at anything then, and a click only opens a session
+  // on, or powers, the guest that was highlighted when it came, with the list at
+  // rest. Any other click highlights the row, and the next one is meant for it.
+  // Without a message: that would be a line above the list.
+  property double rowsMovedAt: 0
+  function rowsMoved() {
+    rowsMovedAt = Date.now()
+    pointerActive = false
+  }
+  function aimed(index) {
+    if (cursorActive && cursorIndex === index && Date.now() - rowsMovedAt >= settleMs) return true
+    setCursor(index)
+    rowsMovedAt = Date.now()
+    return false
+  }
 
   function finishDrill() {
     pageAt = Date.now()
@@ -1095,6 +1117,7 @@ Panel {
         // choice between losing your place and losing the panel.
         onCloseRequested: {
           if (Pve.power.question) { Pve.power.cancel(); return }
+          if (Pve.setup.busy) { Pve.setup.cancel(); return }
           if (Pve.setup.editing) { Pve.setup.close(); return }
           if (!root.goBack()) root.close()
         }
@@ -1290,6 +1313,7 @@ Panel {
           readonly property string hints: {
             if (root.inSettings) return Pve.setup.field !== "" ? "⏎ save   esc cancel" : "tab connection   j/k move   h/l change   ⏎ next / type   esc back"
             if (root.inSetup) {
+              if (Pve.setup.busy) return "esc stop"
               if (Pve.setup.field !== "") return "tab next   ctrl+v paste   ⏎ connect   esc done typing"
               return (Pve.setup.onlyCa ? "" : "1/2 choose   ") + "c copy" + (Pve.setup.connecting ? "   v paste   a address   t token   ⏎ connect" : "   ⏎ check   n start over   tab settings")
                 + (Pve.setup.editing ? "   esc back" : "   esc close")
@@ -1338,6 +1362,7 @@ Panel {
           clip: true
           boundsBehavior: Flickable.StopAtBounds
           interactive: contentHeight > height
+          onYChanged: root.rowsMoved()
           ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
           model: rowModel

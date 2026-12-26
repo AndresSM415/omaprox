@@ -134,11 +134,13 @@ Item {
     // takes the question away and does no more: the answers have buttons.
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onClicked: function(mouse) {
-      var asking = entry.confirming
+      if (entry.confirming) { Pve.power.cancel(); return }
+      if ((mouse.button === Qt.LeftButton) === Pve.clickOpensSession && entry.hasConsole && entry.guest) {
+        if (entry.panel.aimed(entry.rowIndex)) entry.panel.openSession(entry.guest)
+        return
+      }
       entry.panel.setCursor(entry.rowIndex)
-      if (asking) Pve.power.cancel()
-      else if ((mouse.button === Qt.LeftButton) === Pve.clickOpensSession && entry.hasConsole && entry.guest) entry.panel.openSession(entry.guest)
-      else entry.panel.openCursorRow()
+      entry.panel.openCursorRow()
     }
   }
 
@@ -169,10 +171,12 @@ Item {
     fontSize: Style.font.bodySmall
     size: Style.space(20)
     bordered: true
-    onClicked: {
-      entry.panel.setCursor(entry.rowIndex)
-      if (entry.guest) entry.panel.openSession(entry.guest)
-    }
+    // It covers the row's own mouse area, so it highlights the row itself.
+    property bool over: false
+    readonly property bool pointed: over && entry.panel.pointerActive
+    onPointedChanged: if (pointed) entry.panel.setCursor(entry.rowIndex)
+    onHovered: function(isHovered) { over = isHovered }
+    onClicked: if (entry.guest && entry.panel.aimed(entry.rowIndex)) entry.panel.openSession(entry.guest)
   }
 
   Row {
@@ -195,10 +199,7 @@ Item {
         fontSize: Style.font.bodySmall
         size: Style.space(20)
         bordered: true
-        onClicked: {
-          entry.panel.setCursor(entry.rowIndex)
-          Pve.power.request(entry.guest, modelData, "list")
-        }
+        onClicked: if (entry.panel.aimed(entry.rowIndex)) Pve.power.request(entry.guest, modelData, "list")
       }
     }
   }
@@ -229,7 +230,7 @@ Item {
       fontSize: Style.font.bodySmall
       size: Style.space(20)
       bordered: true
-      onClicked: Pve.power.confirm()
+      onClicked: if (entry.panel.aimed(entry.rowIndex)) Pve.power.confirm()
     }
 
     PanelActionButton {

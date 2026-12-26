@@ -28,6 +28,8 @@ test("settings: shown as the service reads them", () => {
   assert.deepEqual([now("leftClick"), now("leftClick", "Page"), now("leftClick", "Sideways")], ["Session", "Page", "Session"]);
   assert.deepEqual([now("nodeSshUser"), now("nodeSshUser", " admin "), now("nodeSshUser", ""), now("rdpUser")], ["root", "admin", "root", ""]);
   assert.equal(Settings.current(def("nodeSshUser"), null), "root");
+  for (const d of Settings.ALL) for (const odd of [{ toString: null }, [], {}]) assert.equal(Settings.current(d, { [d.key]: odd }), d.fallback, d.key);
+  assert.equal(Settings.ownCommands({ rdpCommand: { toString: null } }), "");
 });
 
 test("settings: a value set by hand is one of the choices, in its place", () => {

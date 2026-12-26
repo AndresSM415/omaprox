@@ -58,7 +58,7 @@ export function normalizeHost(host) {
   if (h === "") return "";
   h = h.replace(/\s+/g, "");
   if (!/^https?:\/\//i.test(h)) h = "https://" + h;
-  h = h.replace(/\/+$/, "");
+  h = h.replace(/^https?/i, function(scheme) { return scheme.toLowerCase() }).replace(/\/+$/, "");
   var authority = h.replace(/^https?:\/\//i, "");
   // A bare IPv6 address gets the brackets a URL needs. All of it is the
   // address: a port after one can only be written with the brackets there.

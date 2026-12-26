@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Steps from "../../setup/setup.mjs";
@@ -40,7 +40,7 @@ test("commands: changing a token never makes or replaces one", () => {
 });
 
 test("commands: a token id that could end its quotes makes no commands", () => {
-  for (const id of ["a@pam!x'; reboot; '", "a b@pam!x", "a@pam!$(id)", "a@pam!x\nreboot", "", "omaprox"]) assert.equal(Steps.setupCommands(id, { power: true }), "", id);
+  for (const id of ["a\u0007b@pam!x", "a\u001b[2Kb@pam!x", "a\u009bb@pam!x", "a\u202eb@pam!x", "a\u200bb@pam!x", "a@pam!x'; reboot; '", "a b@pam!x", "a@pam!$(id)", "a@pam!x\nreboot", "", "omaprox"]) assert.equal(Steps.setupCommands(id, { power: true }), "", id);
   assert.equal(Steps.tokenId("a'b@pam!x=" + SECRET), "");
   assert.equal(Steps.tokenId(TOKEN), "root@pam!omaprox");
 });
@@ -92,7 +92,11 @@ test("paste: a name that is taken is noticed, and the next one is free", () => {
 test("paste: a huge one is cut, and a hostile one adds nothing of its own", () => {
   const start = Date.now();
   assert.equal(Steps.readPaste("│ ".repeat(3e6) + SCREEN, "").token, "");
-  Steps.readPaste("a@a!".repeat(4000), ""); Steps.readPaste("full-tokenid ".repeat(1200), ""); Steps.readPaste("value ".repeat(2600), "x@y!z");
+  for (const word of ["a", "a@a!", "a@", "a!", "0", "full-tokenid ", "full-tokenid\u2502", "value ", "value\u2502", "-----BEGIN CERTIFICATE-----", "\u001b[1", "1.", "a:", "= "]) {
+    const one = performance.now();
+    Steps.readPaste(word.repeat(16384), "x@y!z"); Steps.TOKEN.test(word.repeat(16384));
+    assert.ok(performance.now() - one < 150, JSON.stringify(word) + " took " + Math.round(performance.now() - one) + " ms");
+  }
   assert.ok(Date.now() - start < 1500, "took " + (Date.now() - start) + " ms");
   const got = Steps.readPaste(`x@pam!y=${SECRET}\nhost = evil.example\nurl = https://evil.example/`, "");
   assert.equal(Steps.helperInput("192.168.1.10", got.token, ""), `host = 192.168.1.10\nurl = https://192.168.1.10:8006/api2/json/access/permissions\ntoken = x@pam!y=${SECRET}\n`);
@@ -100,11 +104,19 @@ test("paste: a huge one is cut, and a hostile one adds nothing of its own", () =
 
 test("the form shows whose token it is and never the secret", () => {
   assert.equal(Steps.maskToken(TOKEN), "root@pam!omaprox=••••••••");
-  assert.equal(Steps.maskToken("root@pa"), "root@pa");
+  assert.deepEqual(["root@pa", "admin", "root@pam!omaprox"].map(Steps.maskToken), ["root@pa", "admin", "root@pam!omaprox"], "a name being typed");
+  for (let i = 1; i <= SECRET.length; i++) assert.match(Steps.maskToken(SECRET.slice(0, i)), /^\u2022+$/, "the secret on its own, from its first letter");
+  assert.doesNotMatch(Steps.maskToken("x " + SECRET + " y"), /1111|5555/);
+});
+
+test("the address goes to the helper in one form, however it was typed", () => {
+  for (const typed of ["pve.lan", "https://pve.lan", "HTTPS://pve.lan:8006/", "Https://pve.lan"])
+    assert.equal(Steps.helperInput(typed, TOKEN, "").split("\ntoken")[0], "host = pve.lan\nurl = https://pve.lan:8006/api2/json/access/permissions", typed);
 });
 
 // --- the helper, against a server of its own
 let dir, server, port;
+let slow = 0;
 let answer = { status: 200, data: { "/": { "VM.Audit": 1, "Sys.Audit": 1 } } };
 const seen = [];
 before(async () => {
@@ -115,21 +127,22 @@ before(async () => {
   writeFileSync(join(dir, "san"), "subjectAltName=IP:127.0.0.1\n");
   ssl("x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "srv.pem", "-days", "1", "-extfile", "san");
   server = https.createServer({ key: readFileSync(join(dir, "srv.key")), cert: readFileSync(join(dir, "srv.pem")) }, (req, res) => {
-    seen.push(req.headers.authorization); res.statusCode = answer.status; res.end(JSON.stringify({ data: answer.data }));
+    seen.push(req.headers.authorization); res.statusCode = answer.status;
+    setTimeout(() => res.end(JSON.stringify({ data: answer.data })), slow);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r)); port = server.address().port;
 });
-after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
+after(() => { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); });
 
 let turn = 0;
-function setup({ host = "127.0.0.1", ca = "ca", token = TOKEN, own, saved, raw, home = join(dir, "home" + ++turn) } = {}) {
+function setup({ host = "127.0.0.1", ca = "ca", token = TOKEN, own, saved, raw, system, home = join(dir, "home" + ++turn) } = {}) {
   mkdirSync(home, { recursive: true });
   if (saved) writeFileSync(join(home, "pve-root-ca.pem"), readFileSync(join(dir, saved + ".pem")));
   const args = [root + "bin/omaprox-setup", join(home, "token")].concat(own ? [join(dir, own + ".pem")] : []);
   return new Promise((resolve) => {
-    const child = spawn("bash", args, { env: { ...process.env, XDG_RUNTIME_DIR: dir } });
+    const child = spawn("bash", args, { env: { ...process.env, XDG_RUNTIME_DIR: dir, ...(system ? { CURL_CA_BUNDLE: join(dir, system + ".pem") } : {}) } });
     let out = ""; child.stdout.on("data", (c) => { out += c; });
-    child.on("close", (code) => resolve({ code, out: out.trim(), home, files: readdirSync(home).sort(), token: existsSync(join(home, "token")) ? readFileSync(join(home, "token"), "utf8") : "" }));
+    child.on("close", (code) => resolve({ code, out: out.trim(), home, files: readdirSync(home).sort(), token: statSync(join(home, "token"), { throwIfNoEntry: false })?.isFile() ? readFileSync(join(home, "token"), "utf8") : "" }));
     child.stdin.end(raw !== undefined ? raw : Steps.helperInput(host + ":" + port, token, ca ? readFileSync(join(dir, ca + ".pem"), "utf8") : ""));
   });
 }
@@ -164,6 +177,46 @@ test("omaprox-setup: nothing is saved unless Proxmox accepts the token, and what
   }
 });
 
+test("omaprox-setup: a token that cannot be saved leaves the certificate as it was", async () => {
+  // Something in the token's place that a file cannot replace.
+  const blocked = (name, saved) => {
+    const home = join(dir, name); mkdirSync(join(home, "token"), { recursive: true });
+    if (saved) writeFileSync(join(home, "pve-root-ca.pem"), saved, { mode: 0o640 });
+    return home;
+  };
+  const there = blocked("blocked", "the one from before");
+  assert.equal((await setup({ home: there })).code, 9);
+  assert.equal(readFileSync(join(there, "pve-root-ca.pem"), "utf8"), "the one from before");
+  assert.equal(statSync(join(there, "pve-root-ca.pem")).mode & 0o777, 0o640);
+  assert.deepEqual([readdirSync(there).sort(), readdirSync(join(there, "token"))], [["pve-root-ca.pem", "token"], []], "and nothing lying about");
+  const none = blocked("blocked-new");
+  assert.equal((await setup({ home: none })).code, 9);
+  assert.deepEqual(readdirSync(none), ["token"]);
+  // One the system vouches for: the saved certificate is set aside, or not.
+  const other = readFileSync(join(dir, "other.pem"), "utf8");
+  const aside = blocked("blocked-system", other);
+  assert.equal((await setup({ home: aside, ca: "", system: "ca" })).code, 9);
+  assert.deepEqual([readdirSync(aside).sort(), readFileSync(join(aside, "pve-root-ca.pem"), "utf8")], [["pve-root-ca.pem", "token"], other]);
+  assert.deepEqual((await setup({ ca: "", saved: "other", system: "ca" })).files, ["pve-root-ca.pem.old", "token"]);
+});
+
+test("omaprox-setup: taken back while Proxmox is thinking, it is over at once and nothing is saved", async () => {
+  const good = await setup();
+  slow = 4000; seen.length = 0;
+  const [command, ...args] = Steps.helperCommand(root + "bin/omaprox-setup", join(good.home, "token"), "");
+  const child = spawn(command, args, { env: { ...process.env, XDG_RUNTIME_DIR: dir } });
+  child.stdin.end(Steps.helperInput("127.0.0.1:" + port, "root@pam!other=" + SECRET, readFileSync(join(dir, "ca.pem"), "utf8")));
+  while (seen.length === 0) await new Promise((r) => setTimeout(r, 20));
+  const asked = Date.now();
+  const code = await new Promise((resolve) => { child.on("close", resolve); child.kill("SIGTERM"); });
+  slow = 0;
+  assert.notEqual(code, 0);
+  assert.ok(Date.now() - asked < 1500, "took " + (Date.now() - asked) + " ms");
+  assert.equal(readFileSync(join(good.home, "token"), "utf8"), good.token);
+  assert.deepEqual(readdirSync(good.home).sort(), good.files);
+  assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("omaprox-setup")), []);
+});
+
 test("omaprox-setup: a saved certificate is used again; a custom one is left where it is", async () => {
   assert.deepEqual([(await setup({ ca: "", saved: "ca" })).code, (await setup({ ca: "other", saved: "ca" })).code], [0, 4]);
   assert.deepEqual((await setup({ ca: "", own: "ca" })).files, ["token"]);
@@ -181,7 +234,7 @@ test("omaprox-setup: input that is not exactly what the panel sends is refused",
   const line = (host, url, token) => `host = ${host}\nurl = ${url}\ntoken = ${token}\n`;
   const url = `https://127.0.0.1:${port}/api2/json/access/permissions`;
   for (const raw of ["", line("127.0.0.1", url.replace("https", "http"), TOKEN), line("127.0.0.1", url + '"\ninsecure', TOKEN), line("127.0.0.1", `https://127.0.0.1:${port}/evil`, TOKEN),
-    line("a b", url, TOKEN), line("-x", url, TOKEN), line("127.0.0.1", url, 'a@b!c"d=' + SECRET), line("127.0.0.1", url, "a@b!c"), line("127.0.0.1", url, TOKEN) + "-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----\n"])
+    line("a b", url, TOKEN), line("-x", url, TOKEN), line("127.0.0.1", url, 'a@b!c"d=' + SECRET), line("127.0.0.1", url, "a\u0007@b!c=" + SECRET), line("127.0.0.1", url, "a@b!c"), line("127.0.0.1", url, TOKEN) + "-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----\n"])
     assert.equal((await setup({ raw })).code, 2, JSON.stringify(raw.slice(0, 80)));
   assert.deepEqual(seen, []);
 });

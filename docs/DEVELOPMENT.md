@@ -136,6 +136,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   showing, `currentRow` still named a row, so `s` right after opening started
   the first guest and `F` reset it. Everything that acts goes through
   `Panel.cursorRow` and `actionGuest`; `currentRow` is only a place in the list.
+- **A click acts on the guest that was highlighted when it came** (0.4.0). An
+  alert, or a one-line message above the list, slides another guest under a
+  resting mouse. Whatever moves the list calls `Panel.rowsMoved()`, and a click
+  that opens a session or powers a guest asks `Panel.aimed()` first. Anything
+  else only highlights the row. It says nothing, because a message is a line
+  above the list and moves it again.
 - **A connection is tried before it is kept** (0.4.0). `bin/omaprox-setup` gets
   the token on stdin, sends it only to a server whose certificate checks out
   (the CA just pasted, the saved one, or the system's), and writes nothing
@@ -143,6 +149,18 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   worked. What was pasted is untrusted text: `setup.mjs` picks an address, a
   token and a certificate out of it, each by its own grammar, and the helper
   checks them again. The paste is capped at 16 KB and two seconds.
+  The token and the certificate change together: both are written out beside
+  the old ones first, and if the token cannot take its place the certificate
+  goes back, since one without the other is no connection at all.
+- **Leaving the form takes a Connect back** (0.4.0). Esc used to close the page
+  only, and a slow server became the connection seconds later. Everything that
+  leaves or changes the form goes through `Setup.stop()`. The helper runs under
+  `timeout -k 2 30`, which hands the signal to curl as well; from the moment it
+  starts saving it ignores signals and finishes.
+- **Search patterns for pasted text have lengths** (0.4.0). An unbounded
+  `[^...]+@` is tried again from every letter of a long word: 16 KB without a
+  space held the shell for a third of a second. Time new ones in `qml6`; Node
+  is several times faster.
 - **Commands for a root shell are plain** (0.4.0). One `pveum` a line, no
   script, so whoever pastes them can read them all. The token's name goes into
   them only if it cannot end its quotes (`TOKEN_ID`), and no command removes or

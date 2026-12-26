@@ -40,7 +40,7 @@ export var ALL = GROUPS.reduce(function(all, g) { return all.concat(g.rows) }, /
 /** @param {Setting} def @param {any} settings @returns {any} */
 export function current(def, settings) {
   var raw = settings ? settings[def.key] : undefined;
-  if (raw === undefined || raw === null) return def.fallback;
+  if (raw === undefined || raw === null || typeof raw === "object") return def.fallback;
   if (def.kind === "switch") return typeof raw === "boolean" ? raw : /^(on|true|yes|1)$/i.test(String(raw));
   if (typeof def.fallback === "number") { var n = parseInt(String(raw), 10); return isFinite(n) ? Math.max(def.min || 0, Math.min(def.max || n, n)) : def.fallback; }
   if (def.kind === "pick") return (def.options || []).indexOf(raw) >= 0 ? raw : def.fallback;
@@ -96,6 +96,6 @@ export function changed(settings, def, value) {
 /** @param {any} settings @returns {string} */
 export function ownCommands(settings) {
   var names = [["lxcConsoleCommand", "containers"], ["vmConsoleCommand", "Linux VMs"], ["rdpCommand", "Windows"]];
-  return names.filter(function(n) { return String(settings && settings[n[0]] || "").trim() !== "" })
+  return names.filter(function(n) { var own = settings && settings[n[0]]; return typeof own === "string" && own.trim() !== "" })
     .map(function(n) { return n[1] }).join(", ");
 }

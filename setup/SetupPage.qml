@@ -159,7 +159,7 @@ Item {
         good: page.setup.addressOk
         active: page.setup.field === "address"
         onChosen: page.setup.field = "address"
-        onEdited: function(text) { page.setup.address = text; page.setup.begun = true }
+        onEdited: function(text) { page.setup.typed("address", text) }
         onPasted: page.setup.paste()
         onEntered: page.panel.setupKey("enter")
         onEnded: page.panel.setupField("")
@@ -176,7 +176,7 @@ Item {
         max: 200
         active: page.setup.field === "token"
         onChosen: page.setup.field = "token"
-        onEdited: function(text) { page.setup.token = text; page.setup.begun = true }
+        onEdited: function(text) { page.setup.typed("token", text) }
         onPasted: page.setup.paste()
         onEntered: page.panel.setupKey("enter")
         onEnded: page.panel.setupField("")
