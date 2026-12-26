@@ -42,31 +42,34 @@ Three steps: create a token in Proxmox, write it to a file, and trust the
 cluster's certificate. Until they are done the panel shows exactly which one
 is missing.
 
-**1. Create a read-only API token.** In the Proxmox web UI, two screens:
+Commands marked **on the Proxmox host** run there as root, over SSH or in the
+node's *Shell* in the Proxmox web page. The rest run on your own computer.
 
-- *Datacenter → Permissions → API Tokens → Add* creates the token: user,
-  token ID, and *Privilege Separation* ticked. There is no role picker on
-  this screen — a fresh token can do nothing yet.
-  ![Proxmox API token creation dialog](docs/media/add-token.png)
-- *Datacenter → Permissions → Permissions → Add → API Token Permission*:
-  Path `/`, the token you just created, role `PVEAuditor`, *Propagate*
-  ticked.
+**1. Create a read-only API token, on the Proxmox host:**
 
-  ![Granting the token the PVEAuditor role](docs/media/set-token-permission.png)
+```bash
+pveum user token add root@pam omaprox --privsep 1
+pveum acl modify / --tokens 'root@pam!omaprox' --roles PVEAuditor
+```
+
+The first command prints the token's value once, so copy it now. `--privsep 1`
+is what keeps the token to its own rights instead of all of root's.
 
 `PVEAuditor` is read-only and covers exactly what Omaprox needs. A token
 that cannot stop a VM cannot stop a VM by accident — that is the point.
-[Power actions](#power-actions) are opt-in, by granting the token one more
-privilege.
+[Power actions](#power-actions) are opt-in, by granting the token more.
 
-**2. Write it to a file:**
+**2. Write it to a file, on your computer.** Put your host in the last line,
+and paste the token's value when it asks:
 
 ```bash
 mkdir -p ~/.config/omaprox
-printf 'host = pve01.lan\nroot@pam!omaprox=00000000-0000-0000-0000-000000000000\n' \
-  > ~/.config/omaprox/token
-chmod 600 ~/.config/omaprox/token
+install -m 600 /dev/null ~/.config/omaprox/token
+read -rsp 'Token value: ' v && printf 'host = pve01.lan\nroot@pam!omaprox=%s\n' "$v" > ~/.config/omaprox/token; unset v
 ```
+
+Asking for the value keeps it out of your shell history, and the file is
+private before anything is in it.
 
 The first line is any node in the cluster — `pve01.lan`, `10.0.20.2` and
 `https://pve01.lan:8006` all work; the scheme defaults to `https` and the
@@ -86,7 +89,7 @@ machines, and an API token should not travel with it. `host` can still go in
 certificate: the token goes out with the first request, so an unverified
 connection would hand it to whoever answers at that address. A stock Proxmox
 signs its certificate with the cluster's own CA, so copy that next to the
-token once:
+token once, on your computer:
 
 ```bash
 scp root@pve01.lan:/etc/pve/pve-root-ca.pem ~/.config/omaprox/
@@ -95,8 +98,7 @@ scp root@pve01.lan:/etc/pve/pve-root-ca.pem ~/.config/omaprox/
 It is picked up from there by itself, and it keeps working when Proxmox
 renews the node's certificate. Until it is there the panel shows this command
 with your host filled in, and Enter copies it. Without SSH to the node, run
-`cat /etc/pve/pve-root-ca.pem` in the node's *Shell* in the web UI and save
-the output to that path.
+`cat /etc/pve/pve-root-ca.pem` in its *Shell* and save the output to that path.
 
 A node behind a certificate from a public CA (ACME, or a reverse proxy)
 needs nothing: the system's trusted CAs cover it. One signed by your own CA:
@@ -174,56 +176,75 @@ read-only token, the panel stays exactly as described above.
 - A locked guest (backup, migration, snapshot) offers nothing. Power actions
   are never available over IPC.
 
-To allow them, add a role with only that privilege and grant it to the token
-alongside `PVEAuditor` — on `/vms` for every guest, or on a pool, or on
-single guests for just those:
+### Set it up
+
+Three separate rights, each optional. All of these run **on the Proxmox host**.
+
+**Guests** — start, shut down, reboot, suspend and resume:
 
 ```bash
 pveum role add OmaproxPower --privs VM.PowerMgmt
 pveum acl modify /vms --tokens 'root@pam!omaprox' --roles PVEAuditor,OmaproxPower
 ```
 
-Keep `PVEAuditor` in that command: a grant on `/vms` replaces what the token
-inherits from `/`, so without it the guests would vanish from the panel.
+`/vms` is every guest, including ones you add later. For fewer, use `/vms/101`
+for a single guest or `/pool/lab` for a pool, once for each.
 
-Or in the web UI: *Datacenter → Permissions → Roles → Create* with only
-`VM.PowerMgmt`, then *Permissions → Add → API Token Permission* as in step 1.
-The list picks the change up within five minutes, or at once when you press
-`r`; an open guest's view, at its next refresh. Remove the grant and the buttons go with it; Proxmox checks every
-request either way.
-
-### The host itself
-
-Rebooting or shutting down a Proxmox host is a different privilege,
-`Sys.PowerMgmt`, and Omaprox offers it only to a token that holds it on that
-host. The buttons are in the host's own view and nowhere else, and the
-question says how many running guests go down with it. Answer with `y` or the
-button; Enter does nothing there.
+**The host itself** — reboot and shut down:
 
 ```bash
 pveum role add OmaproxHostPower --privs Sys.PowerMgmt
-pveum acl modify /nodes/pve --tokens 'root@pam!omaprox' --roles PVEAuditor,OmaproxHostPower
+pveum acl modify "/nodes/$(hostname -s)" --tokens 'root@pam!omaprox' --roles PVEAuditor,OmaproxHostPower
 ```
 
-Think before granting it. A host that is shut down has to be turned on by
-hand, or with whatever remote management it has: Omaprox talks to Proxmox, and
-there is no Proxmox left to ask. If a guest is your way in from outside (a VPN
-or Tailscale router), a shutdown closes that too.
+**Turning the host back on** — Wake-on-LAN. First find the network card, and
+check that it can: the second command should list `g` after *Supports Wake-on*.
+
+```bash
+ls -d /sys/class/net/*/device | cut -d/ -f5
+ethtool nic0 | grep Wake-on
+```
+
+Then, with your card's name in the first line, switch it on, keep it on after
+a reboot, and tell Proxmox its address, which is where Omaprox reads it:
+
+```bash
+card=nic0
+ethtool -s "$card" wol g
+sed -i.bak "/^iface $card /a\\    post-up /usr/sbin/ethtool -s $card wol g" /etc/network/interfaces
+pvesh set "/nodes/$(hostname -s)/config" --wakeonlan "$(cat "/sys/class/net/$card/address")"
+```
+
+Wake-on-LAN also has to be on in the machine's BIOS, which no command here can
+do for you. Try it once while you are next to the machine.
+
+Two things worth knowing:
+
+- **Keep `PVEAuditor` in those commands.** A grant on `/vms` or `/nodes/…`
+  replaces what the token inherits from `/`, so without it the guests would
+  vanish from the panel.
+- **Changes show within five minutes**, or at once when you press `r`. See what
+  the token holds with `pveum user token permissions root@pam omaprox`, and take
+  a right back with `pveum acl delete`, followed by the same path and options.
+  Proxmox checks every request either way.
+
+### The host itself
+
+The host's buttons are in its own view and nowhere else. The question says how
+many running guests go down with it, and is answered with `y` or the button;
+Enter does nothing there.
+
+Think before granting this one. A host that is shut down has no Proxmox left to
+ask, so it comes back by Wake-on-LAN, by whatever remote management it has, or
+by hand. If a guest is your way in from outside (a VPN or Tailscale router), a
+shutdown closes that too.
 
 ### Turning the host back on
 
-A host that is off can be woken over the network (Wake-on-LAN), if you set it
-up while it is on:
-
-1. Turn on Wake-on-LAN in the host's BIOS, and for its network card
-   (`ethtool <card>` should say `Wake-on: g`).
-2. In Proxmox, open *your node → System → Options* and fill in **MAC address
-   for Wake on LAN**.
-
-Omaprox reads that field, which the auditor role already allows, and keeps
-the address in `~/.config/omaprox/wake`. When the host stops answering, the
-panel says so and offers **Turn on**, at the top of the list and in the host's
-own view (`s`). Leave the field empty and nothing is offered.
+While the host is on, Omaprox reads its Wake on LAN address, which the auditor
+role already allows, and keeps it in `~/.config/omaprox/wake`. When the host
+stops answering, the panel says so and offers **Turn on**, at the top of the
+list and in the host's own view (`s`). Without an address, nothing is offered.
 
 The signal only travels on the host's own network, so it works at home and
 not over a VPN or Tailscale; the panel tells you when that is the reason.
@@ -417,9 +438,12 @@ whatever was previously remembered:
 
 - **The panel says the token is missing.** `credentialsPath` must point at a
   file with `host = …` and `user@realm!tokenid=…` lines.
-- **Every row shows an error.** Check the token's role and *Propagate* on
-  *Permissions → Permissions*, the `host` address, and that the certificate
-  is trusted ([step 3](#tls)).
+- **Every row shows an error.** Check the `host` address, that the certificate
+  is trusted ([step 3](#tls)), and the token's rights: on the Proxmox host,
+  `pveum user token permissions root@pam omaprox` should list `VM.Audit` and
+  `Sys.Audit` on `/`.
+- **The guests vanished after a power grant.** The grant left out `PVEAuditor`;
+  run it again with both roles ([set it up](#set-it-up)).
 - **The widget does not appear in the bar.** Confirm it is enabled with
   `omarchy plugin list`, and inspect the shell log for QML errors.
 - **The debug hatch is `omarchy-shell io.github.andressm415.omaprox diagnose`**,
@@ -432,8 +456,14 @@ omarchy plugin remove io.github.andressm415.omaprox
 ```
 
 The plugin is a plain git checkout and installs nothing outside its own
-directory. `~/.config/omaprox/` is left in place — delete it yourself if you
-also want the token gone.
+directory. `~/.config/omaprox/` is left in place. To remove the token as well,
+delete that folder, and on the Proxmox host:
+
+```bash
+pveum user token delete root@pam omaprox
+pveum role delete OmaproxPower
+pveum role delete OmaproxHostPower
+```
 
 ## License
 
