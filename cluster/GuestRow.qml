@@ -128,11 +128,21 @@ Item {
     cursorShape: Qt.PointingHandCursor
     readonly property bool pointed: containsMouse && entry.panel.pointerActive
     onPointedChanged: if (pointed) entry.panel.setCursor(entry.rowIndex)
-    onClicked: { entry.panel.setCursor(entry.rowIndex); entry.panel.openCursorRow() }
+    // Left is a session on the guest, right is its page. A guest that is not
+    // running has only a page. While the row is asking something, a click on it
+    // takes the question away and does no more: the answers have buttons.
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: function(mouse) {
+      var asking = entry.confirming
+      entry.panel.setCursor(entry.rowIndex)
+      if (asking) Pve.power.cancel()
+      else if (mouse.button === Qt.LeftButton && entry.hasConsole && entry.guest) entry.panel.openSession(entry.guest)
+      else entry.panel.openCursorRow()
+    }
   }
 
-  // Declared after the row-wide MouseArea so it wins the click: the row opens
-  // the guest's stats, this opens a session on it. Two destinations, two
+  // Declared after the row-wide MouseArea so it wins the click. It says which
+  // kind of session a left click opens: a console or a remote desktop. Two
   // targets.
   //
   // A stopped guest keeps the button in place, dimmed and inert, rather than
@@ -160,7 +170,7 @@ Item {
     bordered: true
     onClicked: {
       entry.panel.setCursor(entry.rowIndex)
-      if (entry.guest && Pve.consoles.openGuest(entry.guest)) entry.panel.close()
+      if (entry.guest) entry.panel.openSession(entry.guest)
     }
   }
 

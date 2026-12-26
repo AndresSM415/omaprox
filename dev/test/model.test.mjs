@@ -139,6 +139,17 @@ test("guest view: a VM's empty disk is shown as allocation, the address says whe
   assert.equal(rows.find((r) => r.key === "qemu/204/addr").value, "10.0.0.5  ·  set at the prompt");
 });
 
+test("pages: a session is offered by its name, and only to something that is running", () => {
+  const labels = (over) => Views.buildRows(state(over)).find((r) => r.kind === "open").actions.map((a) => a.label);
+  const page = (g, config) => labels({ guests: [g], selectedGuest: g, configs: { [Cluster.guestKey(g)]: config } });
+  assert.deepEqual(plain(page(guest())), ["Console", "Web page"]);
+  assert.deepEqual(plain(page(guest({ type: "qemu" }))), ["SSH", "Web page"]);
+  assert.deepEqual(plain(page(guest({ type: "qemu" }), { windows: true })), ["Remote desktop", "Web page"]);
+  assert.deepEqual(plain(page(guest({ status: "stopped" }))), ["Web page"]);
+  assert.deepEqual(plain(labels({ nodes: [node()], selectedNode: node() })), ["SSH", "Web page"]);
+  assert.deepEqual(plain(labels({ nodes: [node()], selectedNode: node({ status: "offline" }) })), ["Web page"]);
+});
+
 test("guest view: a guest that disappeared says so", () => {
   const rows = GuestPage.buildGuestView(state({ selectedGuest: null }));
   assert.equal(rows[0].key, "gone");

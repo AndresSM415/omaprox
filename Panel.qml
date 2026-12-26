@@ -14,6 +14,7 @@ import "console/console.mjs" as Console
 import "views.mjs" as Views
 import "."
 import "cluster"
+import "console"
 import "power"
 import "setup"
 import "ui"
@@ -724,9 +725,18 @@ Panel {
     return out
   }
 
+  // One session a click: a pinned panel is still there for the second half of a
+  // double click, which would open another.
+  property double sessionAt: 0
+  function openSession(guest) {
+    if (Date.now() - sessionAt < 700) return
+    sessionAt = Date.now()
+    if (Pve.consoles.openGuest(guest)) close()
+  }
+
   function openConsole() {
     var guest = actionGuest
-    if (guest) { if (Pve.consoles.openGuest(guest)) close(); return }
+    if (guest) { openSession(guest); return }
     // A node row in the list, or the node whose detail view is open.
     var row = cursorRow
     var node = Pve.selectedNode
@@ -786,6 +796,7 @@ Panel {
     // Setting up means going to Proxmox and back, so it is still open then. Not
     // much later: that is someone who wants their guests.
     if (Pve.setup.editing && Date.now() - Pve.setup.leftAt > 900000) Pve.setup.close()
+    Pve.setup.shown()
     cursorActive = false
     cursorIndex = 0
     cursorKey = ""
@@ -1333,6 +1344,7 @@ Panel {
                     case "kv": return kvComponent
                     case "power": return powerComponent
                     case "setup": return setupComponent
+                    case "open": return openComponent
                     }
                     return noteComponent
                   }
@@ -1374,4 +1386,5 @@ Panel {
   Component { id: noteComponent; NoteRow { panel: root } }
   Component { id: powerComponent; PowerRow { panel: root } }
   Component { id: setupComponent; SetupPage { panel: root } }
+  Component { id: openComponent; OpenRow { panel: root } }
 }

@@ -158,8 +158,9 @@ place rather than rebuilding, so live figures never flicker or move the list —
 and `r` still refreshes on demand when a poll is too far away.
 
 Mouse: on the bar icon, left click toggles the panel, right click refreshes and
-middle click opens the web UI. In the panel, a click on a guest or a node opens
-its page.
+middle click opens the web UI. In the panel, a left click on a running guest
+opens SSH, its console or its remote desktop, and a right click opens its page. A
+stopped guest and a node open their page either way.
 
 **Pin:** press `p` or the pin button at the top of the panel and it stays put —
 outside clicks and a final `esc` are ignored until you unpin, close it from the
@@ -281,7 +282,7 @@ is back, and gives up after five minutes.
 
 ## Consoles
 
-Press `t`, or click the left edge of a row. Nodes open a shell on
+Click the guest, or press `t`. Nodes open a shell on
 themselves; containers open `pct enter` on their node; Linux VMs open SSH;
 Windows VMs open a remote desktop. A stopped guest's button stays in place,
 dimmed and inert.

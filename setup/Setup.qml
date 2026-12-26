@@ -59,6 +59,11 @@ Item {
 
   function say(text, bad) { setup.note = text; setup.trouble = !!bad }
 
+  // The panel opened on the form. A host in shell.json is one already typed.
+  function shown() {
+    if (setup.connecting && setup.address === "") setup.address = service.host
+  }
+
   // Opens on what is saved. With `anew`, on a form for another connection,
   // which keeps the address: most often it is only the token that changes.
   function open(anew) {
