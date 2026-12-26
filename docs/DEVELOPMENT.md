@@ -109,6 +109,9 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   comes from the node's own field and is checked by `Api.wakeAddress` and again
   by the helper; the field's broadcast address is ignored, so the server never
   picks where this computer sends.
+- **Omarchy 4.6 is the oldest supported** (0.4.0). A manifest has no field for
+  that and nothing checks it at install, so an older shell only logs a QML
+  error and shows no widget. The README and the release notes have to say it.
 - **One service for every monitor** (0.4.0). Omarchy builds a bar for each
   monitor, and a panel with it. `Service.qml` is a QML singleton that `qmldir`
   names `Pve`, so there is one poll, one set of answers and one power action at

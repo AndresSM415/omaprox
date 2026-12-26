@@ -19,6 +19,9 @@ beyond power in any case.
 
 ## Install
 
+Omaprox needs **Omarchy 4.6 or later** (`omarchy version` tells you; `omarchy
+update` gets you there). On an older one the widget does not load.
+
 ```bash
 omarchy plugin add https://github.com/AndresSM415/omaprox.git --enable
 ```
@@ -148,12 +151,10 @@ While pinned, everything outside the card goes back to being other windows':
 click one and it focuses and takes the keyboard as usual, with the dashboard
 still on screen beside it. Click the card again to drive it with `j`/`k`.
 
-**On several monitors** the pin needs Omarchy 4.6 or later, and works the same:
-the keyboard follows your last click, on any of them. Opening Omaprox from another monitor's
-bar closes the pinned one, so there is only ever one dashboard; opening any
-other panel leaves it where it is. On an older Omarchy the pin is offered
-on a single monitor only, because the shell would swallow every click on the
-others. See `docs/PIN_FEATURE_HANDOFF.md`.
+**On several monitors** the pin works the same: the keyboard follows your last
+click, on any of them. Opening Omaprox from another monitor's bar closes the
+pinned one, so there is only ever one dashboard; opening any other panel leaves
+it where it is. See `docs/PIN_FEATURE_HANDOFF.md`.
 
 **Status lights** use form and brightness rather than colour, so they read
 well in monochrome themes: filled = running, hollow ring = stopped, dimmed =
@@ -451,8 +452,9 @@ whatever was previously remembered:
   `Sys.Audit` on `/`.
 - **The guests vanished after a power grant.** The grant left out `PVEAuditor`;
   run it again with both roles ([set it up](#set-it-up)).
-- **The widget does not appear in the bar.** Confirm it is enabled with
-  `omarchy plugin list`, and inspect the shell log for QML errors.
+- **The widget does not appear in the bar.** Check that Omarchy is 4.6 or
+  later, confirm it is enabled with `omarchy plugin list`, and inspect the shell
+  log for QML errors.
 - **The debug hatch is `omarchy-shell io.github.andressm415.omaprox diagnose`**,
   which dumps credential state, host resolution and the last error as JSON.
 

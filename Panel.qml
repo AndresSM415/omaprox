@@ -86,25 +86,14 @@ Panel {
   // the rest of *its own* screen back to the windows underneath. The other
   // outputs are KeyboardPanel's: it blankets each with a full-screen surface
   // whose only job is to catch a click and dismiss, and while pinned that
-  // swallows every click there. `yielding` (Omarchy 4.6) is what takes those
-  // surfaces away. It is looked for rather than named, because naming a
-  // property an older shell lacks stops the whole widget from loading; without
-  // it the pin is not offered on a second monitor, since a pin that half works
-  // reads as the desktop being broken.
+  // swallows every click there. `yielding` is what takes those surfaces away.
+  // It came with Omarchy 4.6, and naming it is why this needs 4.6: on an older
+  // shell the widget does not load at all.
   //
   // Yielding also gives up the keyboard, since it is meant for a panel waiting
   // on a password prompt. The KeyboardPanel below sets its own focus mode so a
   // pinned panel keeps the keys on any number of monitors.
   readonly property bool severalMonitors: Quickshell.screens.length > 1
-  readonly property bool panelCanYield: panel.yielding !== undefined
-  readonly property bool pinAvailable: !severalMonitors || panelCanYield
-
-  Binding {
-    target: panel
-    property: "yielding"
-    value: root.pinned && root.severalMonitors
-    when: root.panelCanYield
-  }
 
   // Last drawn level per meter key. Node rows render their meters through a
   // Repeater over `row.meters`, and that array is rebuilt on every poll, so
@@ -673,14 +662,8 @@ Panel {
   // The address is the thing you actually paste somewhere else; the vmid is
   // only ever useful inside Proxmox, where you already are.
   function togglePin() {
-    if (!pinAvailable) return
     pinned = !pinned
   }
-
-  // On a shell whose panel cannot yield, plugging in a second monitor while
-  // pinned would leave the panel holding every click on the new output, so the
-  // pin drops itself the moment it stops being something this can do correctly.
-  onPinAvailableChanged: if (!pinAvailable) pinned = false
 
   function copyCurrent() {
     var row = currentRow
@@ -833,58 +816,20 @@ Panel {
       Pve.showRunningCount && Pve.configured && Pve.guests.length > 0 && !vertical
         ? String(Pve.running) : ""
 
-    // Omarchy 4.5 fits iconComponent to the icon size, so a count drawn inside
-    // it shrinks the icon along with it, and it gives the button a label slot
-    // beside the icon for exactly this. 4.0 has neither, and a static
-    // `labelText:` would fail to load there, so the slot is found and bound at
-    // runtime.
-    readonly property bool hasLabelSlot: typeof button.labelText === "string"
-    Component.onCompleted: {
-      if (hasLabelSlot) button.labelText = Qt.binding(function() { return button.countText })
-    }
-
-    TextMetrics {
-      id: countMetrics
-      font.family: button.fontFamily
-      font.pixelSize: button.fontSize
-      text: button.countText
-    }
-
-    // Reserve room for the count so it does not run into the next bar widget.
-    // On 4.0, opticalSize keeps the icon from picking up a left offset when
-    // the slot grows; on 4.5 the label is laid out beside a default canvas.
-    slotSize: hasLabelSlot
-      ? Style.bar.iconSlot + (countText !== "" ? Math.ceil(countMetrics.advanceWidth) + Style.space(4) : 0)
-      : Style.bar.iconSlot + Style.space(12)
-    opticalSize: hasLabelSlot ? Style.bar.iconCanvas : Style.bar.iconSlot + Style.space(1)
+    // In the button's own label slot, which widens the button by itself. Drawn
+    // inside iconComponent it would shrink the icon, which is fitted to it.
+    labelText: countText
     tooltipText: Pve.configured
       ? "Proxmox — " + Api.hostLabel(Pve.host) + "  ·  " + Model.clusterSummary(Pve.guests)
       : "Proxmox — not configured"
     iconComponent: Component {
-      Row {
-        spacing: Style.space(6)
-
-        ProxmoxIcon {
-          anchors.verticalCenter: parent.verticalCenter
-          iconSize: Style.space(12)
-          color: root.barIconColor
-          badgeColor: root.urgent
-          crossed: !Pve.configured
-          warning: Pve.configured && Pve.alarms > 0
-          busy: Pve.busySlow
-        }
-
-        // 4.0 only; 4.5 draws the count in the label slot. Hidden rather than
-        // left out, because 4.5 measures only visible children.
-        Text {
-          textFormat: Text.PlainText
-          visible: !button.hasLabelSlot && button.countText !== ""
-          anchors.verticalCenter: parent.verticalCenter
-          text: button.countText
-          color: root.barIconColor
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
+      ProxmoxIcon {
+        iconSize: Style.space(12)
+        color: root.barIconColor
+        badgeColor: root.urgent
+        crossed: !Pve.configured
+        warning: Pve.configured && Pve.alarms > 0
+        busy: Pve.busySlow
       }
     }
     onPressed: function(buttonCode) {
@@ -902,6 +847,7 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
+    yielding: root.pinned && root.severalMonitors
     focusTarget: content.item
     // KeyboardPanel's own rule, plus: pinned is OnDemand, yielding or not, so
     // the keyboard goes to whatever was clicked last, this card included.
@@ -1048,7 +994,6 @@ Panel {
 
             PanelActionButton {
               id: pinButton
-              visible: root.pinAvailable
               anchors.right: parent.right
               // Hung from the top rather than centred. The row is as tall as the
               // hero, and the hero's own trailing pill ("1 ALERT") rides on the
@@ -1163,7 +1108,7 @@ Panel {
             return "j/k move   ⏎ stats   t console   o web"
               + (root.canReset ? "   F reset" : "")
               + (Pve.powerCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
-              + (root.pinAvailable ? "   p pin" : "") + "   r refresh"
+              + "   p pin   r refresh"
           }
           color: root.dim
           font.family: root.fontFamily

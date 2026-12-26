@@ -16,9 +16,8 @@ other apps normally (especially typing).
 - **Done.** Pinned, the panel stays up; clicking another window focuses it and
   gives it the keyboard; clicking back on the card returns the keyboard to the
   panel and `j`/`k` work again.
-- **Several monitors: done on Omarchy 4.6 and later.** See "Other monitors" below. On an older shell the pin is still
-  offered on a single output only, and drops itself when a second one arrives:
-  shipping it half-working reads as a broken desktop, not a limited feature.
+- **Several monitors: done.** See "Other monitors" below. It takes Omarchy 4.6,
+  which Omaprox requires as a whole since 0.4.0.
 
 ## What the problem actually was
 
@@ -102,8 +101,8 @@ them itself.
 Omarchy 4.6 added `KeyboardPanel.yielding`, meant for a panel waiting on a
 password manager. While it is true the twins are not created and the mask
 narrows to the card, which is what a pinned panel needs. `Panel.qml` sets it
-through a `Binding` while pinned on several monitors, and only when the running
-shell has it: naming a property an older shell lacks fails the whole widget.
+while pinned on several monitors. Naming a property an older shell lacks fails
+the whole widget, which is why Omaprox needs 4.6.
 
 A yielding panel also drops to `keyboardFocus: None`. That is KeyboardPanel's
 own binding, and an instance can replace it just as it replaces `mask`, so
