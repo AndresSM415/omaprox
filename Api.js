@@ -214,42 +214,33 @@ function agentInterfacesUrl(host, node, vmid) {
   );
 }
 
-// ---------------------------------------------------------------- power
-
-// What the token may do on one path, as Proxmox itself works it out: the
-// answer already folds in inheritance, pools and, for a privilege-separated
-// token, the intersection with its user. Any token may read its own.
-/** @param {string} host @param {string} path @returns {string} */
-function permissionsUrl(host, path) {
-  return apiBase(host) + "/access/permissions?path=" + encodeURIComponent(path);
+// What the token may do, at every path where it may do anything. Any token
+// may ask about itself; nothing beyond authentication is needed.
+/** @param {string} host @returns {string} */
+function permissionsUrl(host) {
+  return apiBase(host) + "/access/permissions";
 }
 
-/** @param {number|string} vmid @returns {string} */
-function guestAclPath(vmid) {
-  return "/vms/" + vmid;
-}
+// The only status endpoints Omaprox ever POSTs to. An action is looked up
+// here before it becomes part of a URL, so no other string can reach one.
+/** @type {Record<string, string>} */
+var POWER_ENDPOINTS = {
+  start: "start",
+  shutdown: "shutdown",
+  reboot: "reboot",
+  suspend: "suspend",
+  resume: "resume",
+};
 
-// The answer is `{path: {privilege: propagate}}`, where the number is the
-// propagate flag rather than a yes or no: a privilege is held when it is
-// listed at all.
-/** @param {any} data @param {string} path @param {string} privilege @returns {boolean} */
-function hasPrivilege(data, path, privilege) {
-  if (!data || typeof data !== "object") return false;
-  var privs = Object.prototype.hasOwnProperty.call(data, path) ? data[path] : null;
-  return !!privs && typeof privs === "object"
-    && Object.prototype.hasOwnProperty.call(privs, privilege);
-}
-
-// Every change the panel can ask Proxmox for, and nothing else. The action
-// becomes part of a URL, so it is held to this list rather than passed through,
-// and so are the guest's type and id.
-var POWER_ACTIONS = ["start", "shutdown", "reboot", "suspend", "resume"];
-
+// "" for anything that is not a known action on a plain QEMU or LXC guest.
 /** @param {string} host @param {string} node @param {string} vtype @param {number|string} vmid @param {string} action @returns {string} */
-function guestPowerUrl(host, node, vtype, vmid, action) {
-  if (POWER_ACTIONS.indexOf(action) < 0) return "";
-  if (vtype !== "lxc" && vtype !== "qemu") return "";
+function powerUrl(host, node, vtype, vmid, action) {
+  if (!Object.prototype.hasOwnProperty.call(POWER_ENDPOINTS, action)) return "";
+  if (vtype !== "qemu" && vtype !== "lxc") return "";
   if (!/^\d+$/.test(String(vmid))) return "";
+  // The node is the cluster's word, and part of a path: held to the plain-name
+  // grammar, so not even a ".." (which curl would collapse) gets through.
+  if (!PLAIN_NAME.test(String(node))) return "";
   return (
     apiBase(host) +
     "/nodes/" +
@@ -259,7 +250,42 @@ function guestPowerUrl(host, node, vtype, vmid, action) {
     "/" +
     vmid +
     "/status/" +
-    action
+    POWER_ENDPOINTS[action]
+  );
+}
+
+// A cluster name as Proxmox itself allows one: letters, digits, dots,
+// underscores and hyphens, starting with a letter or digit. Guest and node
+// names that fail it never reach a command or a request path.
+var PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// The task id a power action answers with comes from the server and goes into
+// the next request's path, so it has to be one: Proxmox's UPID shape
+// (UPID:node:pid:pstart:starttime:type:id:user:), for the node the action was
+// sent to, and of a sensible length.
+/** @param {any} upid @param {string} node @returns {boolean} */
+function validUpid(upid, node) {
+  var text = String(upid === undefined || upid === null ? "" : upid);
+  if (text.length > 200 || !PLAIN_NAME.test(String(node))) return false;
+  var parts = text.split(":");
+  return parts.length === 9 && parts[0] === "UPID" && parts[1] === String(node)
+    && /^[0-9A-Fa-f]{1,16}$/.test(parts[2]) && /^[0-9A-Fa-f]{1,16}$/.test(parts[3])
+    && /^[0-9A-Fa-f]{1,16}$/.test(parts[4]) && /^[A-Za-z0-9_-]+$/.test(parts[5])
+    && /^[A-Za-z0-9._-]*$/.test(parts[6]) && /^[A-Za-z0-9._@!-]+$/.test(parts[7])
+    && parts[8] === "";
+}
+
+// A power action answers at once with a task id (UPID); this is where to ask
+// how that task went.
+/** @param {string} host @param {string} node @param {string} upid @returns {string} */
+function taskStatusUrl(host, node, upid) {
+  return (
+    apiBase(host) +
+    "/nodes/" +
+    encodeURIComponent(node) +
+    "/tasks/" +
+    encodeURIComponent(upid) +
+    "/status"
   );
 }
 
@@ -314,6 +340,35 @@ function normalizeWebUrl(value) {
   return "https://" + url;
 }
 
+// ---------------------------------------------------------------- permissions
+
+// Whether the token holds `priv` on one guest, read from GET
+// /access/permissions: a map of path to { privilege: propagate }, the token's
+// effective permissions at every path where it has any.
+//
+// An entry for the guest's own path is the answer as it stands. Proxmox has
+// already folded in inheritance and any NoAccess there, so an empty entry
+// means none at all. Without one, the guest has whatever propagates down from
+// `/`, `/vms` or its pool. Proxmox checks again on every request, so a wrong
+// answer here can only show a button the server then refuses; it can never
+// grant anything.
+/** @param {Record<string, Record<string, unknown>>|null} perms @param {number|string} vmid @param {string} pool @param {string} priv @returns {boolean} */
+function hasPrivilege(perms, vmid, pool, priv) {
+  if (!perms || typeof perms !== "object") return false;
+  var own = perms["/vms/" + vmid];
+  if (own && typeof own === "object")
+    return Object.prototype.hasOwnProperty.call(own, priv);
+  var inherited = ["/", "/vms"];
+  if (pool) inherited.push("/pool/" + pool);
+  for (var i = 0; i < inherited.length; i++) {
+    var entry = perms[inherited[i]];
+    if (!entry || typeof entry !== "object") continue;
+    var propagates = entry[priv];
+    if (propagates === 1 || propagates === true || propagates === "1") return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- transport
 
 // curl config text for `curl -K -`. Only the token travels this way: argv is
@@ -339,7 +394,7 @@ function curlQuote(value) {
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-/** @param {string} token @param {string} url @param {{caCert?: string, post?: boolean}} [options] @returns {string} */
+/** @param {string} token @param {string} url @param {{caCert?: string, method?: string}} [options] @returns {string} */
 function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -363,9 +418,12 @@ function curlConfig(token, url, options) {
   // is what caCert is for; without one, curl checks against the system's
   // trusted CAs, which covers a node behind a real certificate.
   if (opts.caCert) lines.push("cacert = " + curlQuote(opts.caCert));
-  // A power action is a POST with no parameters. The empty body gives it a
-  // Content-Length of 0; everything above applies to it unchanged.
-  if (opts.post === true) lines.push('request = "POST"', 'data = ""');
+  // The power actions, and nothing else, are POSTs. Their endpoints take no
+  // parameters, so the body is empty; API tokens need no CSRF header.
+  if (opts.method === "POST") {
+    lines.push('request = "POST"');
+    lines.push('data = ""');
+  }
   // The status code is appended on its own line because Proxmox answers 401
   // with a body that is either empty or indistinguishable from a successful
   // one, so the body alone cannot tell a rejected token from an empty cluster.
@@ -716,8 +774,8 @@ function consoleValueError(values) {
   /** @type {Record<string, RegExp>} */
   var rules = {
     vmid: /^\d+$/,
-    name: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    node: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+    name: PLAIN_NAME,
+    node: PLAIN_NAME,
   };
   for (var key in values) {
     if (!Object.prototype.hasOwnProperty.call(values, key)) continue;

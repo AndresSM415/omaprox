@@ -25,6 +25,8 @@ interface Guest {
   uptime: number
   netin: number
   netout: number
+  /** The pool the guest belongs to, or "". */
+  pool: string
 }
 
 /** A cluster node, as Model.splitResources() keeps it. */
@@ -67,7 +69,7 @@ interface Thresholds {
 /** The verdict Model.guestHealth() gives one guest. */
 interface Health {
   state: string
-  /** run | pause | stop | crit */
+  /** run | pause | stop | crit, and busy while a power action runs */
   led: string
   alarming: boolean
   reason: string
@@ -95,30 +97,13 @@ interface ModelState {
   showTemplates?: boolean
   filter?: string
   emptyMessage?: string
-  /** Power actions for the open guest; absent or not allowed hides them. */
-  power?: PowerState | null
   /** Guests and nodes past the per-response caps. */
   guestsLeftOut?: number
   nodesLeftOut?: number
-}
-
-/** Whether the open guest can be switched, and which action awaits its yes. */
-interface PowerState {
-  /** The guest key the permission was read for. */
-  key: string
-  allowed: boolean
-  /** The action waiting for confirmation, or "". */
-  pending: string
-}
-
-/** One thing Model.powerActions() offers for a guest in its current state. */
-interface PowerAction {
-  /** The status endpoint it posts to: start, shutdown, reboot, suspend, resume. */
-  action: string
-  label: string
-  key: string
-  /** Takes the guest down or holds it, so it asks first. */
-  confirm: boolean
+  /** Guest keys the token may power (Api.hasPrivilege). */
+  powerGuests?: Record<string, boolean>
+  /** The one power action in flight. */
+  powerTask?: { key: string; action: string } | null
 }
 
 /** One meter on a node row. */
@@ -160,9 +145,12 @@ interface Row {
   tone?: string
   link?: string
   copy?: string
-  /** A power action this row asks for, and whether it is waiting for its yes. */
-  power?: string
-  confirming?: boolean
+  /** Guest row: what the cursor row offers in place of its figures. */
+  powerActions?: string[]
+  /** Power row: the guest it belongs to, its buttons, and what is running. */
+  guestKey?: string
+  actions?: { id: string; label: string }[]
+  pending?: string
   section?: string
   sectionTitle?: string
   index?: number

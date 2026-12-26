@@ -238,35 +238,60 @@ test("local files: a real stat notices a rewrite by rename, and reads stop at th
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("power: one POST to the guest's status endpoint, for listed actions only", () => {
-  assert.equal(Api.guestPowerUrl("pve", "pve 1", "qemu", 100, "shutdown"),
-    "https://pve:8006/api2/json/nodes/pve%201/qemu/100/status/shutdown");
-  assert.equal(Api.guestPowerUrl("pve", "pve", "lxc", "101", "start"),
-    "https://pve:8006/api2/json/nodes/pve/lxc/101/status/start");
-  for (const [vtype, vmid, action] of [
-    ["qemu", 100, "stop"], ["qemu", 100, "../../config"], ["qemu", 100, ""],
-    ["node", 100, "start"], ["qemu", "100/../1", "start"], ["qemu", "", "start"],
-  ])
-    assert.equal(Api.guestPowerUrl("pve", "pve", vtype, vmid, action), "", `${vtype} ${vmid} ${action}`);
-  const post = Api.curlConfig("t", "https://pve:8006/x", { post: true });
+test("permissions: the guest's own entry is authoritative, even when empty", () => {
+  const perms = { "/vms": { "VM.PowerMgmt": 1 }, "/vms/101": { "VM.PowerMgmt": 0 }, "/vms/102": {} };
+  assert.equal(Api.hasPrivilege(perms, 101, "", "VM.PowerMgmt"), true, "held at its own path, propagate bit aside");
+  assert.equal(Api.hasPrivilege(perms, 102, "", "VM.PowerMgmt"), false, "an empty own entry means none (NoAccess)");
+  assert.equal(Api.hasPrivilege(perms, 103, "", "VM.PowerMgmt"), true, "inherited from /vms");
+});
+
+test("permissions: only propagating entries above the guest count", () => {
+  assert.equal(Api.hasPrivilege({ "/vms": { "VM.PowerMgmt": 0 } }, 5, "", "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": true } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "lab", "VM.PowerMgmt"), true);
+  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), false, "not in the pool");
+  assert.equal(Api.hasPrivilege({ "/vms": { "VM.Audit": 1 } }, 5, "", "VM.PowerMgmt"), false, "PVEAuditor alone");
+  assert.equal(Api.hasPrivilege(null, 5, "", "VM.PowerMgmt"), false);
+});
+
+test("power URLs: only known actions on plain guests become URLs", () => {
+  assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
+  assert.equal(Api.powerUrl("pve", "n_1.lan", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n_1.lan/lxc/105/status/shutdown");
+  // A node that is not a plain name gets no URL at all, encoded or not.
+  assert.equal(Api.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "");
+  for (const bad of ["delete", "stop", "constructor", "__proto__", "start/../../x", ""])
+    assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, bad), "", bad);
+  assert.equal(Api.powerUrl("pve", "n1", "storage", 202, "start"), "");
+  assert.equal(Api.powerUrl("pve", "n1", "qemu", "202/../1", "start"), "");
+  assert.equal(Api.permissionsUrl("pve"), "https://pve:8006/api2/json/access/permissions");
+  assert.equal(Api.taskStatusUrl("pve", "n1", "UPID:n1:0001:qmstart:202:root@pam!t:"),
+    "https://pve:8006/api2/json/nodes/n1/tasks/UPID%3An1%3A0001%3Aqmstart%3A202%3Aroot%40pam!t%3A/status");
+});
+
+test("curl config: a POST has an empty body; a GET has no method line", () => {
+  const post = Api.curlConfig("t", "https://pve/x", { method: "POST" });
   assert.match(post, /^request = "POST"$/m);
   assert.match(post, /^data = ""$/m);
   assert.match(post, /^proto = "=https"$/m);
-  // Everything else stays a GET.
-  assert.doesNotMatch(Api.curlConfig("t", "https://pve:8006/x", {}), /^(request|data) /m);
+  assert.doesNotMatch(Api.curlConfig("t", "https://pve/x", {}), /^(request|data) =/m);
 });
 
-test("power: offered only when Proxmox lists VM.PowerMgmt on the guest's own path", () => {
-  const path = Api.guestAclPath(100);
-  assert.equal(path, "/vms/100");
-  assert.equal(Api.permissionsUrl("pve", path), "https://pve:8006/api2/json/access/permissions?path=%2Fvms%2F100");
-  // The number is the propagate flag: 0 still means the privilege is held.
-  assert.equal(Api.hasPrivilege({ "/vms/100": { "VM.PowerMgmt": 0 } }, path, "VM.PowerMgmt"), true);
-  // What a PVEAuditor token gets back, measured.
-  const auditor = { "/vms/100": { "VM.Audit": 1, "Sys.Audit": 1, "Datastore.Audit": 1 } };
-  assert.equal(Api.hasPrivilege(auditor, path, "VM.PowerMgmt"), false);
-  assert.equal(Api.hasPrivilege({ "/vms/101": { "VM.PowerMgmt": 1 } }, path, "VM.PowerMgmt"), false);
-  assert.equal(Api.hasPrivilege({ "/vms/100": "VM.PowerMgmt" }, path, "VM.PowerMgmt"), false);
-  assert.equal(Api.hasPrivilege(null, path, "VM.PowerMgmt"), false);
-  assert.equal(Api.hasPrivilege({ "/vms/100": { toString: 1 } }, path, "constructor"), false);
+test("power: a task id is followed only if it is a UPID for the node the action went to", () => {
+  const ok = "UPID:pve:00253A31:0B8AD0A6:66C4F1F3:qmstart:100:root@pam!omaprox:";
+  assert.equal(Api.validUpid(ok, "pve"), true);
+  assert.equal(Api.validUpid(ok, "pve2"), false, "another node's task");
+  for (const bad of ["", null, 42, "UPID:pve:1:2:3:qmstart:100:root@pam", "UPID:pve:00:00:00:qm/start:100:root@pam:",
+    "UPID:pve:00:00:00:qmstart:../..:root@pam:", "UPID:pve:zz:00:00:qmstart:100:root@pam:", "x".repeat(300),
+    "UPID:pve:00:00:00:qmstart:100:root@pam:extra:", "UPID:pve:00:00:00:qmstart:100:root pam:"]) {
+    assert.equal(Api.validUpid(bad, "pve"), false, JSON.stringify(bad));
+  }
+  assert.equal(Api.validUpid(ok.replace(":pve:", ":..:"), ".."), false, "the node itself must be a plain name");
+});
+
+test("power: a node that is not a plain name gets no URL", () => {
+  assert.notEqual(Api.powerUrl("pve.lan", "pve", "qemu", 101, "start"), "");
+  for (const node of ["..", ".", "a/b", "pve%2f..", "-x", "pve x", ""]) {
+    assert.equal(Api.powerUrl("pve.lan", node, "qemu", 101, "start"), "", JSON.stringify(node));
+  }
 });

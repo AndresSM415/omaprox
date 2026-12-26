@@ -2,18 +2,19 @@
 
 **[Live demo →](https://omaprox.andressm.com)** — every theme, no Proxmox required.
 
-A Proxmox VE dashboard for the Omarchy 4 (Quattro) bar, read-only by default: every
-container and VM on your cluster with a status light, per-guest stats, and
-one key to a console — `pct enter` for containers, SSH for Linux VMs,
-`xfreerdp3` for Windows.
+A Proxmox VE dashboard for the Omarchy 4 (Quattro) bar: every container and
+VM on your cluster with a status light, per-guest stats, and one key to a
+console — `pct enter` for containers, SSH for Linux VMs, `xfreerdp3` for
+Windows.
 
 ![The overview and one guest](preview.png)
 
-Omaprox is a dashboard first. With the read-only token the setup below
-creates, nothing in it starts, stops, migrates, snapshots or reconfigures a
-guest. Give the token `VM.PowerMgmt` as well and a guest's view gains start,
-shut down, reboot, pause and resume ([Power actions](#power-actions)), for
-exactly the guests you granted it on, and nothing else.
+Omaprox is a dashboard first. With a read-only API token, which is all it
+needs, nothing in it starts, stops, migrates, snapshots or reconfigures a
+guest. Give the token the right to power guests and it adds start, shut
+down and reboot, plus suspend and resume for VMs — see [Power
+actions](#power-actions). It never does more than the token allows, and
+nothing beyond powering guests in any case.
 
 ## Install
 
@@ -52,8 +53,10 @@ is missing.
 
   ![Granting the token the PVEAuditor role](docs/media/set-token-permission.png)
 
-`PVEAuditor` is read-only and covers everything Omaprox shows. A token
+`PVEAuditor` is read-only and covers exactly what Omaprox needs. A token
 that cannot stop a VM cannot stop a VM by accident — that is the point.
+[Power actions](#power-actions) are opt-in, by granting the token one more
+privilege.
 
 **2. Write it to a file:**
 
@@ -112,10 +115,11 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `t` | console — terminal for a node or Linux guest, remote desktop for Windows |
 | `o` | open this guest in a browser — its own page if it has one, else the Proxmox web UI |
 | `c` | copy the address |
+| `s` | start a stopped guest, or shut down a running one (asks first) — only with [power actions](#power-actions) |
+| `R` | reboot (asks first) — only with power actions |
+| `z` | in a VM's view: suspend (asks first) or resume — only with power actions |
 | `/` | search by name, vmid, node or OS |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
-| `s` | start a stopped guest, or resume a paused VM — [power actions](#power-actions) only |
-| `S` / `R` / `z` | shut down / reboot / pause a VM — asks first, `y` confirms |
 | `r` | refresh now |
 | `Tab` | move to the next bar panel |
 
@@ -148,38 +152,38 @@ threshold, a node offline, or a stopped guest with autostart on.
 
 ## Power actions
 
-Off unless the token may use them. Omaprox asks Proxmox what the token holds
-on each guest it opens (`/access/permissions`, which any token can read for
-itself), and a guest's view shows a **POWER** section only where the answer
-includes `VM.PowerMgmt`. The stock `PVEAuditor` token never sees one.
+Omaprox asks Proxmox what its token may do. On guests where the token holds
+`VM.PowerMgmt`, it offers power actions; everywhere else, and with a
+read-only token, the panel stays exactly as described above.
 
-To turn them on, give the token that one privilege next to its `PVEAuditor`
-role. A role of its own keeps it to exactly that, where the built-in
-`PVEVMUser` would add console, backup and CD-ROM rights too:
+- **In the list**, the guest under the cursor (or the mouse) trades its
+  figures for its buttons: shut down and reboot when it is running, start
+  when it is stopped. `s` and `R` do the same from the keyboard.
+- **In a guest's view**, a POWER section adds suspend and resume for VMs
+  (`z`). Containers have neither: Proxmox still marks them experimental.
+- **Anything that can lose work asks once.** Shut down, reboot and suspend
+  wait for Enter or the confirm button; Esc, moving the cursor or closing the
+  panel cancels. Start and resume run at once.
+- While an action runs, the guest's light turns to your theme's accent and
+  its row says so. One action runs at a time; the result appears in the
+  status line, with Proxmox's own message if it failed.
+- A locked guest (backup, migration, snapshot) offers nothing. Power actions
+  are never available over IPC.
 
-- *Datacenter → Permissions → Roles → Create*: name `OmaproxPower`,
-  privilege `VM.PowerMgmt`.
-- *Datacenter → Permissions → Add → API Token Permission*: the same token,
-  role `OmaproxPower`, on `/vms` for every guest, or on `/vms/<vmid>` or a
-  pool for some of them. A token with *Privilege Separation* needs its user
-  to hold the role on that path too.
+To allow them, add a role with only that privilege and grant it to the token
+alongside `PVEAuditor` — on `/vms` for every guest, or on a pool, or on
+single guests for just those:
 
-| State | Offered | Key |
-|---|---|---|
-| stopped | Start | `s` |
-| running | Shut down, Reboot, and for a VM Pause | `S`, `R`, `z` |
-| paused VM | Resume | `s` |
+```bash
+pveum role add OmaproxPower --privs VM.PowerMgmt
+pveum acl modify /vms --tokens 'root@pam!omaprox' --roles OmaproxPower
+```
 
-Starting and resuming go straight out. Shut down, reboot and pause ask first:
-the row turns into the question, and only `y`, or a second click on the row,
-sends it; any other key cancels. If the guest changes state in the meantime
-nothing is sent. Shut down is the clean ACPI shutdown, not a hard stop, and
-there is no hard stop here. Proxmox answers once the task is queued; the next
-refreshes show it happen.
-
-Power actions are only ever reached from the open panel. The IPC interface
-(`refresh`, `status`, `diagnose`, …) has none, so no script or keybinding can
-switch a guest through Omaprox.
+Or in the web UI: *Datacenter → Permissions → Roles → Create* with only
+`VM.PowerMgmt`, then *Permissions → Add → API Token Permission* as in step 1.
+The panel picks the change up within five minutes, or at once when you press
+`r`. Remove the grant and the buttons go with it; Proxmox checks every
+request either way.
 
 ## Consoles
 
