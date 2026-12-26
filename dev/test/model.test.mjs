@@ -152,11 +152,13 @@ test("summary line: zero counts are left out", () => {
 
 test("cluster strings lose control and bidi characters where they enter", () => {
   const split = Cluster.splitResources([
-    { type: "qemu", vmid: 5, name: "evil\u001b]52;c;Zm9v\u0007name\u202egnp\u061c\u2028.exe", node: "pve\u001b[31m", status: "running\u0000" },
+    { type: "qemu", vmid: 5, name: "evil\u001b]52;c;Zm9v\u0007name\u202egnp\u061c\u2028.exe", node: "p\u202eve", status: "running\u0000" },
+    { type: "qemu", vmid: 6, name: "x", node: "pve\u001b[31m", status: "running" },
     { type: "node", node: "pve\u009b2J", status: "online" },
   ], {});
   assert.equal(split.guests[0].name, "evil]52;c;Zm9vnamegnp.exe");
-  assert.equal(split.guests[0].node, "pve[31m");
+  assert.equal(split.guests[0].node, "pve");
+  assert.equal(split.guests.length, 1, "what is left of the second one's node is not a node name");
   assert.equal(split.guests[0].status, "running");
   assert.equal(split.nodes[0].name, "pve2J");
 });
@@ -214,11 +216,11 @@ test("the caps keep the lowest entries whatever order the response uses", () => 
   assert.equal(split.nodes[1].name, "n601");
   assert.equal(split.nodes[199].name, "n799");
   assert.equal(split.nodesLeftOut, 200);
-  assert.equal(Cluster.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
+  assert.equal(Cluster.splitResources([null, 3, "x", { type: "lxc", vmid: 9, node: "pve" }], {}).guests.length, 1);
 });
 
 test("splitResources keeps the pool, which permissions inherit through", () => {
-  const split = Cluster.splitResources([{ type: "qemu", vmid: 5, pool: "lab" }, { type: "lxc", vmid: 6 }], {});
+  const split = Cluster.splitResources([{ type: "qemu", vmid: 5, node: "pve", pool: "lab" }, { type: "lxc", vmid: 6, node: "pve" }], {});
   assert.deepEqual(plain(split.guests.map((g) => g.pool)), ["lab", ""]);
 });
 
@@ -337,4 +339,12 @@ test("power: a template offers nothing, and the host's question knows about waki
   const node = { name: "pve", status: "online" };
   assert.match(Power.nodeQuestion("shutdown", node, [], true), /only works on its own network\.$/);
   assert.match(Power.nodeQuestion("shutdown", node, [], false), /Nothing here can turn the host back on\.$/);
+});
+
+test("splitResources: nothing without a proper vmid and node name gets in", () => {
+  const entry = (vmid, node) => ({ type: "qemu", vmid, node, name: "x", status: "running" });
+  const split = Cluster.splitResources([entry(101, "pve"), entry("102", "pve-2.lan"), entry(103, ".."), entry(104, "a/b"), entry(105), entry(1.5, "pve"),
+    entry(-5, "pve"), entry(0, "pve"), entry(1e21, "pve"), entry("7;x", "pve"), { type: "node", node: "..", status: "online" }, { type: "node", node: "pve", status: "online" }], {});
+  assert.deepEqual(plain(split.guests.map((g) => g.vmid)), [101, 102]);
+  assert.deepEqual(plain(split.nodes.map((n) => n.name)), ["pve"]);
 });

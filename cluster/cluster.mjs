@@ -1,5 +1,5 @@
 // Every guest and node, out of the one cluster-wide answer.
-import { apiBase } from "../core/address.mjs";
+import { PLAIN_NAME, apiBase } from "../core/address.mjs";
 import { cleanText, numberOf, textOf } from "../core/format.mjs";
 
 // One call covers every node and every guest on the cluster, which is why the
@@ -64,7 +64,9 @@ export function lowest(max, order) {
 }
 
 // /cluster/resources answers with nodes and guests in one array. Splitting it
-// here means the panel never sees a raw Proxmox record.
+// here means the panel never sees a raw Proxmox record. A node's name and a
+// guest's vmid become part of later request paths, where an encoded ".." is
+// still "..", so an entry without a proper one is not a guest or a node.
 /** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], guestsLeftOut: number, nodesLeftOut: number}} */
 export function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
@@ -82,6 +84,7 @@ export function splitResources(raw, options) {
 
     if (type === "node") {
       var nodeName = cleanText(item.node)
+      if (!PLAIN_NAME.test(nodeName)) continue
       nodes.offer({ name: nodeName }, function() { return {
         kind: "node",
         name: nodeName,
@@ -103,6 +106,7 @@ export function splitResources(raw, options) {
     if (numberOf(item.template) === 1 && !options.showTemplates) continue
 
     var vmid = numberOf(item.vmid)
+    if (vmid < 1 || vmid !== Math.floor(vmid) || vmid > 999999999 || !PLAIN_NAME.test(cleanText(item.node))) continue
     guests.offer({ vmid: vmid }, function() { return {
       vmid: vmid,
       name: cleanText(item.name) || "vm " + vmid,
