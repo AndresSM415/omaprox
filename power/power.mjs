@@ -134,10 +134,11 @@ export function powerActions(guest, paused, view) {
   return []
 }
 
-// A node offers two, and no start: a host that is off cannot be asked.
+// A node offers two, and no start: a host that is off cannot be asked. In the
+// order a guest has them, so the same place never means the other action.
 /** @param {PveNode|null} node @returns {string[]} */
 export function nodePowerActions(node) {
-  return node && node.status === "online" ? ["reboot", "shutdown"] : []
+  return node && node.status === "online" ? ["shutdown", "reboot"] : []
 }
 
 // What confirming a node's action does, with the number of guests it takes

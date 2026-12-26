@@ -266,7 +266,7 @@ test("guest view: a POWER row for allowed guests, resume while paused", () => {
 
 test("node power: online nodes offer reboot and shut down, and the question counts the guests", () => {
   const node = { name: "pve", status: "online", uptime: 5000 };
-  assert.deepEqual(plain(Power.nodePowerActions(node)), ["reboot", "shutdown"]);
+  assert.deepEqual(plain(Power.nodePowerActions(node)), ["shutdown", "reboot"], "in the order a guest has them");
   assert.deepEqual(plain(Power.nodePowerActions({ name: "pve", status: "offline" })), []);
   assert.deepEqual(plain(Power.nodePowerActions(null)), []);
   const guests = [guest({ vmid: 1 }), guest({ vmid: 2 }), guest({ vmid: 3, status: "stopped" }), guest({ vmid: 4, node: "pve2" })];
@@ -293,7 +293,7 @@ test("node view: a POWER row only when the token may power the node", () => {
   assert.equal(power({}), undefined, "guest rights alone show nothing here");
   const row = power({ powerNode: true });
   assert.equal(row.guestKey, "node/pve");
-  assert.deepEqual(plain(row.actions.map((a) => a.id)), ["reboot", "shutdown"]);
+  assert.deepEqual(plain(row.actions.map((a) => a.id)), ["shutdown", "reboot"]);
   assert.equal(power({ powerNode: true, nodeGoing: "shutdown" }).pending, "shutting down…");
   assert.equal(power({ powerNode: true, powerTask: { key: "node/pve", action: "reboot" } }).actions.length, 0);
 });
