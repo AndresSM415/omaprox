@@ -19,6 +19,14 @@ export function parseAddressStore(text) {
   return out;
 }
 
+// The guest's name, as a command can carry it. A VM without a name is reported
+// as "VM 105", and the space in it is Proxmox's own and no name anyone chose.
+/** @param {{vmid: number|string, name?: string}} guest @returns {string} */
+export function consoleName(guest) {
+  var name = String(guest.name || "");
+  return name.toLowerCase() === "vm " + guest.vmid ? "vm" + guest.vmid : name;
+}
+
 // Where a console session should point. In priority order: an explicit
 // override, then what you typed at the prompt, then whatever the guest itself
 // told us (an agent reports whichever interface it likes, and a VM with a
@@ -47,7 +55,7 @@ export function resolveAddress(guest, config, agentAddress, overrides, stored) {
     if (candidate !== "" && validAddress(candidate))
       return { address: candidate, known: true };
   }
-  return { address: String(guest.name || ""), known: false };
+  return { address: consoleName(guest), known: false };
 }
 
 // These are what a hand-written override would look like, and what the README

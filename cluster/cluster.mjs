@@ -22,9 +22,34 @@ export var MAX_GUESTS = 2000
 
 export var MAX_NODES = 200
 
-/** @param {{node?: string, type?: string, vmid?: number|string}} guest @returns {string} */
+// Who a guest is, for everything kept about one. Not where it is: a vmid is
+// unique across the cluster, and a guest that moves to another node (a
+// migration, HA) is still the guest whose page is open.
+/** @param {{type?: string, vmid?: number|string}} guest @returns {string} */
 export function guestKey(guest) {
-  return String(guest.node || "") + "/" + String(guest.type || "") + "/" + String(guest.vmid || "")
+  return String(guest.type || "") + "/" + String(guest.vmid || "")
+}
+
+// A cache kept by guest key, without the guests that are gone and those whose
+// name changed since (a new guest under a freed vmid, when the entry says whose
+// it is). The same object when nothing goes, so nothing bound to it runs again.
+/** @template T @param {Record<string, T>} cache @param {Guest[]} guests @returns {Record<string, T>} */
+export function forgetGone(cache, guests) {
+  /** @type {Record<string, string>} */
+  var names = Object.create(null)
+  for (var i = 0; i < guests.length; i++) names[guestKey(guests[i])] = guests[i].name
+  /** @type {Record<string, T>} */
+  var kept = {}
+  var dropped = false
+  for (var key in cache) {
+    /** @type {any} */
+    var entry = cache[key]
+    var whose = entry ? entry.guestName : undefined
+    if (key.indexOf("node/") === 0 || (names[key] !== undefined && (whose === undefined || whose === names[key])))
+      kept[key] = cache[key]
+    else dropped = true
+  }
+  return dropped ? kept : cache
 }
 
 // The `max` lowest entries of a stream under `order`, without keeping the
@@ -134,7 +159,8 @@ export function splitResources(raw, options) {
   var keptGuests = guests.result()
   return {
     nodes: keptNodes.items,
-    guests: keptGuests.items,
+    // One guest a vmid, as Proxmox has it: they are in vmid order here.
+    guests: keptGuests.items.filter(function(g, at, all) { return at === 0 || g.vmid !== all[at - 1].vmid }),
     guestsLeftOut: keptGuests.leftOut,
     nodesLeftOut: keptNodes.leftOut
   }

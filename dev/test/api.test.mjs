@@ -130,7 +130,7 @@ test("curl command: -q comes first, so ~/.curlrc is never read", () => {
   const [shell, flag, script] = Transport.curlGet();
   assert.equal(shell, "bash");
   assert.equal(flag, "-c");
-  assert.match(script, /^set -o pipefail; curl -q -K - \| head -c \d+$/);
+  assert.equal(script, 'set -o pipefail; curl -q -K - | head -c "$1"');
 });
 
 test("responses: data, auth failures, errors and garbage all come back in one shape", () => {
@@ -415,4 +415,21 @@ test("answers: a field of the wrong shape is nothing, and never takes the answer
   assert.equal(GuestConfig.readAgentAddress({ result: [null, odd, { name: odd, "ip-addresses": [null, odd, { "ip-address": odd }, { "ip-address": "10.0.0.5" }] }] }), "10.0.0.5");
   assert.equal(GuestConfig.readConfig("qemu", { ostype: odd, agent: odd, onboot: odd, cores: odd }).osLabel, "vm");
   assert.equal(Wake.wakeAddress({ wakeonlan: odd }) + Wake.answeringNode([{ type: "node", local: 1, name: odd }]), "");
+});
+
+test("answers: only the two lists that grow with the cluster may be large", () => {
+  assert.match(Transport.curlConfig("t", "https://pve/x", {}), /^max-filesize = 262144$/m);
+  assert.deepEqual(Transport.curlGet().slice(3), ["_", "262144"]);
+  assert.match(Transport.curlConfig("t", "https://pve/x", { maxBytes: Transport.MAX_LIST_BYTES }), /^max-filesize = 2097152$/m);
+  assert.deepEqual(Transport.curlGet(Transport.MAX_LIST_BYTES).slice(3), ["_", "2097152"]);
+});
+
+test("consoles: a VM without a name opens, one with an unsafe name still does not", () => {
+  const opens = (name) => Console.consoleValueError({ vmid: 105, node: "pve", name: Console.consoleName({ vmid: 105, name }),
+    address: Console.resolveAddress({ vmid: 105, name }, null, "", {}, {}).address });
+  assert.equal(opens("VM 105"), "", "what Proxmox calls it");
+  assert.equal(opens("vm 105"), "", "what splitResources calls it");
+  assert.equal(Console.consoleName({ vmid: 105, name: "VM 105" }), "vm105");
+  assert.equal(Console.consoleName({ vmid: 105, name: "web-01" }), "web-01");
+  for (const name of ["VM 106", "VM 105; id", "VM  105", "a b"]) assert.notEqual(opens(name), "", name);
 });

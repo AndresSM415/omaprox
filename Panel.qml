@@ -196,12 +196,17 @@ Panel {
   // reset; a VM adds its address and its saved password to that.
   readonly property bool canReset: !!actionGuest
 
-  // The guest the console and web-UI actions apply to: whichever one the
-  // cursor is on in a list, or the open one in the detail view.
+  // The row the cursor is visibly on, or null. Every key that acts on a row
+  // goes through this and not currentRow, which is only a place in the list:
+  // with no cursor showing (the panel just opened, or the guest under it is
+  // gone) it still has a row, and a key would act on a guest nobody picked.
+  readonly property var cursorRow: cursorActive && cursorMeaningful ? currentRow : null
+
+  // The guest the console, web, reset and power keys apply to: the open one in
+  // the detail view, or in a list the one the cursor is on.
   readonly property var actionGuest: {
-    if (currentRow && currentRow.kind === "guest" && currentRow.guest) return currentRow.guest
     if (inGuest) return Pve.selectedGuest
-    return null
+    return cursorRow && cursorRow.kind === "guest" && cursorRow.guest ? cursorRow.guest : null
   }
 
   // What is missing, in the order you have to fix it. A panel that says
@@ -583,7 +588,7 @@ Panel {
   // the Proxmox UI is the thing you actually wanted.
   function activateCursor() {
     if (enterAnswers()) return
-    var row = currentRow
+    var row = cursorRow
     if (!row) return
     if (row.kind === "note") {
       if (row.copy) Pve.consoles.copy(row.copy, "command")
@@ -605,7 +610,7 @@ Panel {
     if (guest) { Pve.consoles.openGuestPage(guest); close(); return }
     var node = Pve.selectedNode
     if (node) { Pve.consoles.openNodePage(node.name); close(); return }
-    var row = currentRow
+    var row = cursorRow
     if (row && (row.kind === "node" || row.vtype === "node")) {
       Pve.consoles.openNodePage(row.name || row.node)
       close()
@@ -629,7 +634,10 @@ Panel {
       return
     }
     var guest = actionGuest
-    if (!guest) return
+    if (!guest) {
+      if (!cursorRow && Pve.power.guestCount > 0) Pve.flashStatus("Nothing selected")
+      return
+    }
     var view = inGuest ? "guest" : "list"
     var offered = Pve.power.actionsFor(guest, view)
     var wanted = key === "s" ? ["start", "shutdown"]
@@ -655,7 +663,7 @@ Panel {
       if (filter !== "" || Pve.selectedKey !== pending.key) Pve.power.cancel()
       return
     }
-    var guest = root.cursorActive ? root.actionGuest : null
+    var guest = root.actionGuest
     if (!guest || Cluster.guestKey(guest) !== pending.key) Pve.power.cancel()
   }
 
@@ -698,7 +706,7 @@ Panel {
     var guest = actionGuest
     if (guest) { if (Pve.consoles.openGuest(guest)) close(); return }
     // A node row in the list, or the node whose detail view is open.
-    var row = currentRow
+    var row = cursorRow
     var node = Pve.selectedNode
       || (row && row.kind === "node" ? Pve.nodeByName(row.name) : null)
       || (row && row.vtype === "node" ? Pve.nodeByName(row.node) : null)
@@ -706,30 +714,33 @@ Panel {
     Pve.flashStatus("Nothing selected")
   }
 
-  // The address is the thing you actually paste somewhere else; the vmid is
-  // only ever useful inside Proxmox, where you already are.
+  function resetGuest() {
+    if (actionGuest) Pve.consoles.forget(actionGuest)
+    else Pve.flashStatus("Nothing selected")
+  }
+
   function togglePin() {
     pinned = !pinned
   }
 
+  // The address is the thing you actually paste somewhere else; the vmid is
+  // only ever useful inside Proxmox, where you already are.
   function copyCurrent() {
-    var row = currentRow
-    if (!row) return
-    var node = Pve.selectedNode
-    if (node && !actionGuest) {
-      Pve.consoles.copy(node.name, "node name")
+    var row = cursorRow
+    if (inNode) {
+      Pve.consoles.copy(Pve.selectedNode.name, "node name")
       return
     }
-    if (row.kind === "node" || row.vtype === "node") {
+    if (row && (row.kind === "node" || row.vtype === "node")) {
       Pve.consoles.copy(row.name || row.node, "node name")
       return
     }
     var guest = actionGuest
     if (!guest) return
     var key = Cluster.guestKey(guest)
-    var address = Console.resolveAddress(guest, Pve.configs[key] || null,
-      Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses).address
-    Pve.consoles.copy(address, address === guest.name ? "guest name" : "address")
+    var resolved = Console.resolveAddress(guest, Pve.configs[key] || null,
+      Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses)
+    Pve.consoles.copy(resolved.address, resolved.known ? "address" : "guest name")
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -987,7 +998,7 @@ Panel {
           else if (t === "t") root.openConsole()
           else if (t === "o") root.openWebUi()
           else if (t === "c") root.copyCurrent()
-          else if (t === "F") Pve.consoles.forget(root.actionGuest)
+          else if (t === "F") root.resetGuest()
           else if (t === "p") root.togglePin()
           else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
         }
@@ -1147,6 +1158,7 @@ Panel {
             // No "j/k move" in a detail view: it does nothing there now, and a
             // legend is a promise about which keys work.
             if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + "   r refresh"
+            if (root.inGuest && !Pve.selectedGuest) return "h back   r refresh"
             if (root.inGuest) {
               return "h back   t console   o web   c copy"
                 + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"

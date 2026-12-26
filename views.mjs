@@ -19,5 +19,9 @@ export function buildRows(state) {
   if (state.filter) return buildSearch(state)
   if (state.selectedGuest) return buildGuestView(state)
   if (state.selectedNode) return buildNodeView(state)
+  // What was open is gone. Its page says so, rather than turning into a list
+  // nobody asked for. (No guests and no nodes is no answer, not an empty one.)
+  if (state.selectedKey && state.guests.length + state.nodes.length > 0)
+    return state.selectedKey.indexOf("node/") === 0 ? buildNodeView(state) : buildGuestView(state)
   return buildOverview(state)
 }

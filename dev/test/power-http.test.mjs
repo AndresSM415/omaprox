@@ -46,6 +46,8 @@ before(async () => {
           return res.end(JSON.stringify({ data: { status: "stopped", exitstatus: "OK" } }));
         if (req.method === "GET" && req.url.endsWith("/access/permissions"))
           return res.end(JSON.stringify({ data: { "/vms/202": { "VM.PowerMgmt": 1 } } }));
+        // No Content-Length, so nothing says beforehand how much is coming.
+        if (req.url.endsWith("/big")) { res.write('{"data":"'); res.write("x".repeat(300 * 1024)); return res.end('"}'); }
         res.statusCode = 404;
         res.end("{}");
       });
@@ -62,8 +64,8 @@ after(() => {
 // What Service.qml's Request does, asynchronously so the server above can answer.
 function request(url, options) {
   return new Promise((resolve) => {
-    const [shell, flag, script] = Transport.curlGet();
-    const child = spawn(shell, [flag, script]);
+    const [shell, ...args] = Transport.curlGet(options && options.maxBytes);
+    const child = spawn(shell, args);
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
     child.on("close", (code) => resolve({ code, response: Transport.parseResponse(out) }));
@@ -117,4 +119,12 @@ test("without the CA, curl refuses before anything reaches the server", async ()
   const { code } = await request(Power.powerUrl(host, "pve", "qemu", 202, "start"), { method: "POST" });
   assert.equal(code, 60);
   assert.equal(seen.length, before, "no request, so no token, reached the server");
+});
+
+test("an answer over its limit is not read, and one that may be large is", async () => {
+  const stopped = await request("https://" + host + "/big", { caCert: join(dir, "ca.pem") });
+  assert.ok(stopped.code === 63 || stopped.code === 23, "curl exited " + stopped.code);
+  const listed = await request("https://" + host + "/big", { caCert: join(dir, "ca.pem"), maxBytes: Transport.MAX_LIST_BYTES });
+  assert.equal(listed.code, 0);
+  assert.equal(listed.response.data.length, 300 * 1024);
 });

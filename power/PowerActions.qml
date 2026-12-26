@@ -53,6 +53,11 @@ Item {
   // The last action sent to a node, { key, action, uptime, at }, or null, and
   // whether the open node is still going down from it (see Power.nodeGoing).
   property var nodeSent: null
+  onNodeSentChanged: nodeSent ? nodeSentTimer.restart() : nodeSentTimer.stop()
+  // Given up on after ten minutes. A timer, because nothing else changes while
+  // a host is down: a clock read in a binding was never read again, so a host
+  // that did not come back from a reboot never offered Turn on.
+  Timer { id: nodeSentTimer; interval: 600000; onTriggered: power.nodeSent = null }
   readonly property string nodeGoing: Power.nodeGoing(power.nodeSent, service.selectedNode, Date.now())
 
   // An action waiting for a yes: { key, action, name, view, ask, since }, or
@@ -73,7 +78,7 @@ Item {
   // or followed up, with another.
   property int session: 0
 
-  Request { id: permReq; service: power.service }
+  Request { id: permReq; service: power.service; maxBytes: Transport.MAX_LIST_BYTES }
   Request { id: exactReq; service: power.service }
   Request { id: askReq; service: power.service }
   Request { id: powerReq; service: power.service }

@@ -121,6 +121,9 @@ Item {
     root.clearClusterData()
     root.selectGuest("")
     root.lastError = ""
+    // The verdict was on the old host's certificate.
+    root.tlsUntrusted = false
+    root.caUnusable = false
     root.missedPolls = 0
     root.wake.checkedAt = 0
     root.wake.stop("")
@@ -288,6 +291,7 @@ Item {
   function modelState() {
     return {
       guests: guests, nodes: nodes, configs: configs,
+      selectedKey: selectedKey,
       selectedGuest: selectedGuest,
       selectedNode: selectedNode,
       guestStatus: guestStatus,
@@ -315,7 +319,7 @@ Item {
 
   // ------------------------------------------------------------- fetching
 
-  Request { id: clusterReq; service: root }
+  Request { id: clusterReq; service: root; maxBytes: Transport.MAX_LIST_BYTES }
   Request { id: statusReq; service: root }
   Request { id: configReq; service: root }
   Request { id: agentReq; service: root }
@@ -376,6 +380,9 @@ Item {
     case 7: return "cannot connect to " + Address.normalizeHost(root.host)
     case 28: return "timed out talking to " + Address.normalizeHost(root.host)
     case 35: return "TLS handshake failed with " + Address.normalizeHost(root.host)
+    // curl's own limit, and the one behind it (see Transport.curlGet).
+    case 23:
+    case 63: return "the answer is larger than it should be, so it is not read"
     case 60: return "certificate not trusted"
     case 77: return "cannot use the CA file " + root.caCert
     }
@@ -425,6 +432,14 @@ Item {
       root.nodes = split.nodes
       root.guestsLeftOut = split.guestsLeftOut
       root.nodesLeftOut = split.nodesLeftOut
+      // What was kept about a guest goes with it, so a new one under its vmid
+      // starts clean and the caches never outgrow the cluster. An address the
+      // agent gave goes when the guest stops: it may come back with another.
+      var up = split.guests.filter(function(g) { return g.status === Cluster.RUNNING })
+      root.configs = Cluster.forgetGone(root.configs, split.guests)
+      root.agentAddresses = Cluster.forgetGone(root.agentAddresses, up)
+      root._agentAskedAt = Cluster.forgetGone(root._agentAskedAt, up)
+      root.power.exact = Cluster.forgetGone(root.power.exact, split.guests)
       root.guests = split.guests
       // Recompute who is alarming against fresh figures, honouring the clear
       // band for guests flagged last round. Done here rather than during row
@@ -501,6 +516,7 @@ Item {
         var next = {}
         for (var existing in root.configs) next[existing] = root.configs[existing]
         next[key] = parsed || GuestConfig.readConfig(guest.type, {})
+        next[key].guestName = guest.name
         root.configs = next
 
         Qt.callLater(function() { root.drainConfigQueue(); root.askNextAgent() })

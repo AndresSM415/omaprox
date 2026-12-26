@@ -57,6 +57,8 @@ interface GuestConfig {
   description: string
   /** A container's static address from its own config, or "". */
   address: string
+  /** Whose config it is, so a new guest under the same vmid is told apart. */
+  guestName?: string
 }
 
 /** Memory shares at which a guest or node alarms, and below which it clears. */
@@ -87,6 +89,8 @@ interface ModelState {
   configs: Record<string, GuestConfig>
   thresholds: Thresholds
   alarmMemo?: Record<string, boolean>
+  /** The key of what is open, whether or not it still exists. */
+  selectedKey?: string
   selectedGuest?: Guest | null
   selectedNode?: PveNode | null
   guestStatus?: Keyed | null

@@ -132,11 +132,30 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   in, such as a new alert, moves every guest below it. The cursor kept its line
   number, and `s` started a guest nobody had chosen. `Panel.followCursor` puts
   it back on its row by key, or takes it off the list when the row is gone.
+- **A key acts on what is highlighted, or on nothing** (0.4.0). With no cursor
+  showing, `currentRow` still named a row, so `s` right after opening started
+  the first guest and `F` reset it. Everything that acts goes through
+  `Panel.cursorRow` and `actionGuest`; `currentRow` is only a place in the list.
+- **A guest is its type and vmid, not where it is** (0.4.0). The key used to
+  carry the node, so a guest that migrated while its page was open turned the
+  page into the overview, and `s` acted on the first guest there. A page whose
+  guest is gone says so (`Views.buildRows`), and what was kept about a guest
+  goes with it (`Cluster.forgetGone`).
+- **No clock in a binding** (0.4.0). `Date.now()` is read when something else
+  changes, and nothing changes while a host is down: Turn on, meant to be
+  offered ten minutes after a failed reboot, never was. A timer clears
+  `nodeSent` instead.
+- **Ctrl-C while connecting means do not connect** (0.4.0). FreeRDP runs in a
+  session of its own, so `bin/omaprox-rdp` ends that whole group itself.
 - **Every field of an answer is read as what it should be** (0.4.0).
   `Format.textOf` and `numberOf`, never `String()` or `Number()`: those throw on
   `{"toString": null}`, and one such field lost the whole answer. Text is cut
-  at 256 characters where it enters (`cleanText`), because the 8 MB cap on a
-  response still let one 5 MB name hold the shell for two seconds per layout.
+  at 256 characters where it enters (`cleanText`), because the 8 MB cap there
+  was on a response let one 5 MB name hold the shell for two seconds per layout.
+- **An answer is as large as its kind may be** (0.4.0). JSON is parsed on the
+  shell's one thread, and a 6 MB answer about one guest held it for a second.
+  The two lists that grow with the cluster may be 2 MB, everything else 256 KB
+  (`Request.maxBytes`).
 - **Another host is another cluster** (0.4.0). `onHostChanged` drops everything
   the last one said, and every answer is checked against the session it was
   asked in (`Service.current`).

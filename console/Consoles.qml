@@ -16,6 +16,8 @@ Item {
   required property var service
 
   property bool rdpAvailable: true
+  // The key of a guest whose remote desktop waits for the check below.
+  property string rdpWaiting: ""
 
   // A shell on the node itself. Same helper as a guest console, so the
   // one-time SSH key offer covers this too.
@@ -49,8 +51,9 @@ Item {
     var resolved = Console.resolveAddress(guest, config, service.agentAddresses[key] || "",
       service.addressOverrides, service.resolvedAddresses)
     var address = resolved.address
+    var name = Console.consoleName(guest)
     var values = {
-      vmid: guest.vmid, name: guest.name, node: guest.node, address: address,
+      vmid: guest.vmid, name: name, node: guest.node, address: address,
       // The bare address the API is reached on, for setups whose node names do
       // not resolve. Correct for a single node; on a cluster it is whichever
       // node you pointed the plugin at, which is why the default still uses
@@ -87,7 +90,7 @@ Item {
         // file, a web page against the container rather than against the node
         // every container on it shares.
         lxcCommand = { script: '"$@"', args: [
-          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", guest.name,
+          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", name,
           "--", service.nodeSshUser, lxcHost, "pct", "enter", String(guest.vmid)
         ] }
       }
@@ -97,12 +100,16 @@ Item {
     }
 
     if (config && config.windows) {
-      if (!consoles.rdpAvailable) {
-        service.flashStatus("xfreerdp3 is not installed — install freerdp to open Windows guests")
-        return false
-      }
       var rdpTemplate = String(service.setting("rdpCommand", "") || "").trim()
       if (rdpTemplate === "") {
+        // Missing the last time it was looked for. Looked for again before
+        // saying so: it may have been installed since. (Your own rdpCommand
+        // may start something else entirely, so it is not asked about.)
+        if (!consoles.rdpAvailable) {
+          consoles.rdpWaiting = key
+          rdpProbe.running = true
+          return false
+        }
         // Straight to the helper with no terminal wrapped around it. When it
         // already has the address and credentials nothing appears but the
         // desktop; when it does not have either, it opens its own terminal to
@@ -120,7 +127,7 @@ Item {
         // helper takes its vmid from the argument after it.
         Quickshell.execDetached([service.helperPath("omaprox-rdp"), "--vmid", String(guest.vmid)]
           .concat(service.rdpUser !== "" ? ["--user", service.rdpUser] : [])
-          .concat(["--", resolved.known ? address : "", guest.name]))
+          .concat(["--", resolved.known ? address : "", name]))
         service.flashStatus(resolved.known ? "RDP: " + address : "RDP: " + guest.name + " — resolving address")
         return true
       }
@@ -141,7 +148,7 @@ Item {
       // simply asked for inline, the same terminal the console itself opens
       // in.
       : { script: '"$@"', args: [
-          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", guest.name,
+          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", name,
           "--", service.guestSshUser, resolved.known ? address : ""
         ] }
     consoles.runInTerminal(vmCommand.script, vmCommand.args, title)
@@ -210,14 +217,21 @@ Item {
     ].concat(args || []))
   }
 
-  // Checked once at startup so a missing freerdp is reported when the button
-  // is pressed rather than by nothing happening at all.
+  // Checked at startup, and again when the button is pressed and it was missing,
+  // so a missing freerdp is reported rather than nothing happening at all.
   Process {
     id: rdpProbe
     // The one name bin/omaprox-rdp starts: FreeRDP 2's `xfreerdp` is not it.
     command: ["bash", "-lc", "command -v xfreerdp3 >/dev/null 2>&1"]
     running: true
-    onExited: function(exitCode) { consoles.rdpAvailable = exitCode === 0 }
+    onExited: function(exitCode) {
+      var guest = service.guestByKey(consoles.rdpWaiting)
+      consoles.rdpWaiting = ""
+      consoles.rdpAvailable = exitCode === 0
+      if (!guest) return
+      if (consoles.rdpAvailable) consoles.openGuest(guest)
+      else service.flashStatus("xfreerdp3 is not installed — install freerdp to open Windows guests")
+    }
   }
 
   // Where a guest's web button goes: the page answered at the console prompt

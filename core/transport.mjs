@@ -8,12 +8,18 @@ import { cleanText, textOf } from "./format.mjs";
 //
 // Boolean options are bare words in a curl config — `silent = true` is
 // rejected as trailing garbage and kills the whole request.
-// Nothing a Proxmox cluster legitimately answers with comes close to this —
-// `cluster/resources` on a large cluster is a few hundred KB. It exists to
-// bound what a compromised or impersonated endpoint can make the shell hold:
-// the collector on the other end buffers a whole response in memory, and that
-// process is the entire Omarchy desktop, not just this widget.
-export var MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+// The most an answer may hold. It bounds what a compromised or impersonated
+// endpoint can make the shell hold and read: the collector on the other end
+// buffers a whole response, JSON.parse runs on the shell's one thread, and that
+// process is the entire Omarchy desktop, not just this widget. Reading 6 MB
+// stopped it for most of a second (measured), and there is an answer a guest.
+//
+// Two answers grow with the cluster, the list of everything on it (about 450
+// bytes a guest) and of what the token may do; 2 MB is some 4,000 guests. Every
+// other answer is about one thing and takes a few KB.
+export var MAX_LIST_BYTES = 2 * 1024 * 1024;
+
+export var MAX_ANSWER_BYTES = 256 * 1024;
 
 // A value inside a double-quoted curl config parameter. curl reads `\\` and
 // `\"` as escapes there, and a line break would end the line and start a new
@@ -24,7 +30,7 @@ export function curlQuote(value) {
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-/** @param {string} token @param {string} url @param {{caCert?: string, method?: string, body?: string}} [options] @returns {string} */
+/** @param {string} token @param {string} url @param {{caCert?: string, method?: string, body?: string, maxBytes?: number}} [options] @returns {string} */
 export function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -34,7 +40,7 @@ export function curlConfig(token, url, options) {
     // curl 8 enforces this during the transfer, not only from a declared
     // Content-Length: a chunked flood aborts at the limit with exit 63.
     // Measured, not assumed.
-    "max-filesize = " + MAX_RESPONSE_BYTES,
+    "max-filesize = " + (opts.maxBytes || MAX_ANSWER_BYTES),
     // Belt and braces for hostError(): curl itself refuses anything but HTTPS,
     // so no path through this code can send the token in the clear.
     'proto = "=https"',
@@ -73,16 +79,17 @@ export function curlConfig(token, url, options) {
 // one, and a line like `insecure` there would quietly undo the certificate
 // check every request here depends on.
 //
-// The command text is a constant — no value is interpolated into it — and
-// `pipefail` keeps curl's own exit code, which is what curlFailure() reads.
+// The command text is a constant — the limit is handed over as an argument, not
+// interpolated — and `pipefail` keeps curl's own exit code, which is what curlFailure() reads.
 // An over-cap response therefore surfaces as a transport failure (63, or 23
 // when head closes the pipe first) rather than as truncated JSON that might
 // still parse.
-/** @returns {string[]} */
-export function curlGet() {
+/** @param {number} [maxBytes] @returns {string[]} */
+export function curlGet(maxBytes) {
   return [
     "bash", "-c",
-    "set -o pipefail; curl -q -K - | head -c " + MAX_RESPONSE_BYTES,
+    'set -o pipefail; curl -q -K - | head -c "$1"',
+    "_", String(maxBytes || MAX_ANSWER_BYTES),
   ];
 }
 

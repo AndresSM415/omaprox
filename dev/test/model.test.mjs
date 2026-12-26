@@ -108,12 +108,12 @@ test("overview: an alarming guest is listed under NEEDS ATTENTION as a copy", ()
   const s = state({ guests: [guest({ vmid: 101, mem: 3.9e9 })], nodes: [node()] });
   const rows = Views.buildRows(s);
   assert.equal(rows[0].sectionTitle, "NEEDS ATTENTION");
-  assert.equal(rows[0].key, "alert/pve/lxc/101");
+  assert.equal(rows[0].key, "alert/lxc/101");
   assert.equal(rows[0].trailing, "pve");
-  const listed = rows.find((r) => r.key === "pve/lxc/101");
+  const listed = rows.find((r) => r.key === "lxc/101");
   assert.notEqual(listed.trailing, "pve", "editing the alert copy must not change the listed row");
   assert.equal(Health.alarmCount(s), 1);
-  assert.deepEqual(plain(Health.updateAlarmMemo(s)), { "pve/lxc/101": true });
+  assert.deepEqual(plain(Health.updateAlarmMemo(s)), { "lxc/101": true });
 });
 
 test("overview: an empty cluster says so", () => {
@@ -133,10 +133,10 @@ test("search: matches name, vmid and node; says when nothing matches", () => {
 test("guest view: a VM's empty disk is shown as allocation, the address says where it came from", () => {
   const vm = guest({ vmid: 204, type: "qemu", disk: 0, maxdisk: 64e9 });
   const rows = Views.buildRows(state({ guests: [vm], selectedGuest: vm, consoleAddress: "10.0.0.5", addressPinned: true }));
-  const disk = rows.find((r) => r.key === "pve/qemu/204/disk");
+  const disk = rows.find((r) => r.key === "qemu/204/disk");
   assert.equal(disk.kind, "kv");
   assert.match(disk.value, /allocated/);
-  assert.equal(rows.find((r) => r.key === "pve/qemu/204/addr").value, "10.0.0.5  ·  set at the prompt");
+  assert.equal(rows.find((r) => r.key === "qemu/204/addr").value, "10.0.0.5  ·  set at the prompt");
 });
 
 test("guest view: a guest that disappeared says so", () => {
@@ -239,11 +239,11 @@ test("power actions: what each state offers in the list and the guest view", () 
 });
 
 test("guest rows: power only for allowed guests, and a running action takes over the row", () => {
-  const s = state({ guests: [guest({ vmid: 101 }), guest({ vmid: 102 })], powerGuests: { "pve/lxc/101": true } });
+  const s = state({ guests: [guest({ vmid: 101 }), guest({ vmid: 102 })], powerGuests: { "lxc/101": true } });
   const rows = Views.buildRows(s);
   assert.deepEqual(plain(rows.find((r) => r.vmid === 101).powerActions), ["shutdown", "reboot"]);
   assert.deepEqual(plain(rows.find((r) => r.vmid === 102).powerActions), [], "a read-only guest offers nothing");
-  const busy = Views.buildRows(Object.assign({}, s, { powerTask: { key: "pve/lxc/101", action: "shutdown" } }));
+  const busy = Views.buildRows(Object.assign({}, s, { powerTask: { key: "lxc/101", action: "shutdown" } }));
   const row = busy.find((r) => r.vmid === 101);
   assert.equal(row.detail, "shutting down…");
   assert.equal(row.led, "busy");
@@ -252,13 +252,13 @@ test("guest rows: power only for allowed guests, and a running action takes over
 
 test("guest view: a POWER row for allowed guests, resume while paused", () => {
   const vm = guest({ vmid: 204, type: "qemu" });
-  const base = { guests: [vm], selectedGuest: vm, powerGuests: { "pve/qemu/204": true } };
+  const base = { guests: [vm], selectedGuest: vm, powerGuests: { "qemu/204": true } };
   const power = (over) => Views.buildRows(state(Object.assign({}, base, over))).find((r) => r.kind === "power");
   assert.deepEqual(plain(power({}).actions.map((a) => a.id)), ["shutdown", "reboot", "suspend"]);
   assert.equal(power({}).sectionTitle, "POWER");
-  const paused = power({ guestStatus: { key: "pve/qemu/204", data: { status: "running", qmpstatus: "paused" } } });
+  const paused = power({ guestStatus: { key: "qemu/204", data: { status: "running", qmpstatus: "paused" } } });
   assert.deepEqual(plain(paused.actions.map((a) => a.id)), ["resume"]);
-  const running = power({ powerTask: { key: "pve/qemu/204", action: "reboot" } });
+  const running = power({ powerTask: { key: "qemu/204", action: "reboot" } });
   assert.equal(running.pending, "rebooting…");
   assert.equal(running.actions.length, 0);
   assert.equal(power({ powerGuests: {} }), undefined, "read-only: no POWER section");
@@ -347,4 +347,33 @@ test("splitResources: nothing without a proper vmid and node name gets in", () =
     entry(-5, "pve"), entry(0, "pve"), entry(1e21, "pve"), entry("7;x", "pve"), { type: "node", node: "..", status: "online" }, { type: "node", node: "pve", status: "online" }], {});
   assert.deepEqual(plain(split.guests.map((g) => g.vmid)), [101, 102]);
   assert.deepEqual(plain(split.nodes.map((n) => n.name)), ["pve"]);
+});
+
+test("guests: moving to another node leaves a guest the same guest", () => {
+  const before = guest({ vmid: 105, node: "pve1" }), after = guest({ vmid: 105, node: "pve2" });
+  assert.equal(Cluster.guestKey(before), Cluster.guestKey(after));
+  // A node may be called anything, "node" included, and a guest's key still never looks like a node's.
+  assert.notEqual(Cluster.guestKey(guest({ node: "node" })).indexOf("node/"), 0);
+});
+
+test("splitResources: one guest a vmid", () => {
+  const raw = [105, 104, 105].map((vmid, i) => ({ type: "qemu", vmid, node: "pve" + i, name: "g" + i, status: "running" }));
+  assert.deepEqual(plain(Cluster.splitResources(raw, {}).guests.map((g) => g.name)), ["g1", "g0"]);
+});
+
+test("caches: what was kept about a guest goes with it", () => {
+  const guests = [guest({ vmid: 101, name: "web" }), guest({ vmid: 102, name: "new" })];
+  const cache = { "lxc/101": { guestName: "web" }, "lxc/102": { guestName: "old" }, "lxc/103": { guestName: "gone" }, "node/pve": { allowed: true } };
+  assert.deepEqual(Object.keys(Cluster.forgetGone(cache, guests)), ["lxc/101", "node/pve"]);
+  const kept = { "lxc/101": { guestName: "web" }, "lxc/102": "10.0.0.2" };
+  assert.equal(Cluster.forgetGone(kept, guests), kept, "nothing gone: the same object, so nothing is drawn again");
+});
+
+test("a page whose guest or node is gone says so, and never becomes the list", () => {
+  const s = (selectedKey, over) => Views.buildRows(state(Object.assign({ guests: [guest()], nodes: [node()], selectedKey }, over))).map((r) => r.key);
+  assert.deepEqual(plain(s("lxc/999")), ["gone"]);
+  assert.deepEqual(plain(s("node/pve9")), ["gone"]);
+  assert.ok(s("").includes("lxc/100"));
+  assert.ok(s("lxc/999", { filter: "g" }).includes("lxc/100"), "search still reaches everything");
+  assert.deepEqual(plain(s("lxc/999", { guests: [], nodes: [] })), ["empty"], "no answer is not an empty cluster");
 });

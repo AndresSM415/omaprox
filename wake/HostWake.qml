@@ -24,11 +24,12 @@ Item {
   property double startedAt: 0
   property string problem: ""
 
-  // What the panel offers: { name, waking, problem }, or null. Not while the
-  // host is restarting because it was told to.
+  // What the panel offers: { name, waking, problem }, or null. Not while this
+  // host is restarting because it was told to (nodeSent goes after ten minutes).
   readonly property var offer: {
     if (!service.hostDown || !wake.entry) return null
-    if (service.power.nodeSent && service.power.nodeSent.action === "reboot" && Date.now() - service.power.nodeSent.at < 600000) return null
+    var sent = service.power.nodeSent
+    if (sent && sent.action === "reboot" && sent.key === "node/" + wake.entry.name) return null
     return { name: wake.entry.name, waking: wake.startedAt > 0, problem: wake.problem }
   }
 

@@ -113,7 +113,7 @@
         "key": "rdpCommand",
         "type": "string",
         "label": "Windows VM console command",
-        "description": "Launched directly, not in a terminal. Same placeholders. Blank uses: xfreerdp3 /v:{address} /dynamic-resolution +clipboard",
+        "description": "Runs in a floating terminal, with any client you like. Same placeholders. Blank opens xfreerdp3 without a terminal, and asks for the credentials once.",
         "defaultValue": ""
       },
       {
