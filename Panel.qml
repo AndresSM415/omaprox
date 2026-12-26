@@ -8,6 +8,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Api.js" as Api
 import "Model.js" as Model
+import "."
 
 Panel {
   id: root
@@ -24,7 +25,7 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Commons.Color.accent) : "transparent"
   readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Commons.Color.accent) : "transparent"
-  readonly property color barIconColor: pve.configured ? barForeground : Qt.darker(barForeground, 1.55)
+  readonly property color barIconColor: Pve.configured ? barForeground : Qt.darker(barForeground, 1.55)
 
   // Status is carried by brightness and fill, not by hue. Omarchy themes are
   // frequently monochrome — the default palette has foreground and accent set
@@ -113,8 +114,8 @@ Panel {
   // and simply glide, but record here all the same.
   property var meterValues: ({})
 
-  readonly property bool inGuest: pve.selectedKey !== "" && filter === ""
-  readonly property bool inNode: pve.selectedNode !== null && filter === ""
+  readonly property bool inGuest: Pve.selectedKey !== "" && filter === ""
+  readonly property bool inNode: Pve.selectedNode !== null && filter === ""
 
   // A detail view is a readout, so it has no cursor. Its rows are meters and
   // facts; the only two that do anything — the web page and the reset under
@@ -126,13 +127,17 @@ Panel {
   readonly property bool cursorMeaningful: !inGuest && !inNode
 
 
+  // On screen, the closing fade included. A closed panel keeps no rows and no
+  // content: with a panel on every monitor, that is what the memory went to.
+  readonly property bool showing: opened || panel.visible
+
   readonly property var rows: {
-    if (!pve.credentialsLoaded) return []
-    if (!pve.configured) return setupRows()
+    if (!showing || !Pve.credentialsLoaded) return []
+    if (!Pve.configured) return setupRows()
     // Nothing else can load until the certificate verifies, and a list left
     // over from before would look current when it is not.
-    if (pve.tlsUntrusted) return tlsRows()
-    var state = pve.modelState()
+    if (Pve.tlsUntrusted) return tlsRows()
+    var state = Pve.modelState()
     state.filter = root.filter
     // Search reaches every guest from anywhere, including from inside one.
     if (root.filter !== "") state.selectedGuest = null
@@ -195,7 +200,7 @@ Panel {
   // cursor is on in a list, or the open one in the detail view.
   readonly property var actionGuest: {
     if (currentRow && currentRow.kind === "guest" && currentRow.guest) return currentRow.guest
-    if (inGuest) return pve.selectedGuest
+    if (inGuest) return Pve.selectedGuest
     return null
   }
 
@@ -203,30 +208,30 @@ Panel {
   // "not configured" and stops is a panel you have to go read a README for.
   function setupRows() {
     var steps = []
-    var hasHost = pve.host !== ""
-    var hasToken = pve.token !== ""
+    var hasHost = Pve.host !== ""
+    var hasToken = Pve.token !== ""
 
     steps.push({
       kind: "note", key: "setup-host", selectable: false,
       name: !hasHost ? "1.  Set \"host\" for this widget in shell.json, e.g. \"pve01.lan\""
-        : pve.hostError !== "" ? "✗  " + pve.hostError
-        : "✓  Host: " + Api.normalizeHost(pve.host)
+        : Pve.hostError !== "" ? "✗  " + Pve.hostError
+        : "✓  Host: " + Api.normalizeHost(Pve.host)
     })
     steps.push({
       kind: "note", key: "setup-token", selectable: false,
-      name: hasToken ? "✓  Token loaded from " + pve.credentialsPath
-        : "2.  Put a token in " + pve.credentialsPath
+      name: hasToken ? "✓  Token loaded from " + Pve.credentialsPath
+        : "2.  Put a token in " + Pve.credentialsPath
     })
     if (!hasToken)
       steps.push({ kind: "note", key: "setup-example", selectable: false,
         name: "user@pam!omarchy=00000000-0000-0000-0000-000000000000" })
     // Only when it is something other than the plain absence already stated by
     // step 2 — repeating "there is no file" under "put a file here" is noise.
-    if (pve.credentialError !== "" && hasToken)
-      steps.push({ kind: "note", key: "setup-error", selectable: false, name: pve.credentialError })
-    if (pve.credentialWarning !== "")
-      steps.push({ kind: "note", key: "setup-perms-warning", name: pve.credentialWarning,
-        copy: "chmod 600 " + pve.credentialsPath })
+    if (Pve.credentialError !== "" && hasToken)
+      steps.push({ kind: "note", key: "setup-error", selectable: false, name: Pve.credentialError })
+    if (Pve.credentialWarning !== "")
+      steps.push({ kind: "note", key: "setup-perms-warning", name: Pve.credentialWarning,
+        copy: "chmod 600 " + Pve.credentialsPath })
     steps.push({
       kind: "note", key: "setup-perms", selectable: false,
       name: "The token needs only VM.Audit, Sys.Audit and Datastore.Audit — the stock PVEAuditor role. A token that cannot stop a guest cannot stop one by accident."
@@ -255,22 +260,22 @@ Panel {
   // carries the error is uppercased and cut to one line.
   function tlsRows() {
     var steps = []
-    var host = Api.hostAuthority(pve.host)
-    if (pve.caSource === "setting") {
+    var host = Api.hostAuthority(Pve.host)
+    if (Pve.caSource === "setting") {
       steps.push({ kind: "note", key: "tls-custom", selectable: false,
-        name: pve.caUnusable
-          ? "\"caCert\" points at " + pve.caCert + ", which is missing or not a PEM certificate."
-          : "Proxmox's certificate does not verify against " + pve.caCert
+        name: Pve.caUnusable
+          ? "\"caCert\" points at " + Pve.caCert + ", which is missing or not a PEM certificate."
+          : "Proxmox's certificate does not verify against " + Pve.caCert
             + ". Check that this is the CA that signed it, and that \"" + host
             + "\" is one of the names the certificate lists." })
     } else {
       steps.push({ kind: "note", key: "tls-why", selectable: false,
-        name: pve.caSource === "default"
-          ? "Proxmox's certificate does not verify against " + pve.defaultCaPath
+        name: Pve.caSource === "default"
+          ? "Proxmox's certificate does not verify against " + Pve.defaultCaPath
             + ". Copy it again from this cluster:"
           : "Proxmox's certificate is not trusted yet. A stock install signs it with the cluster's own CA. Copy that once:" })
-      var command = "scp " + pve.nodeSshUser + "@" + host
-        + ":/etc/pve/pve-root-ca.pem " + pve.defaultCaPath
+      var command = "scp " + Pve.nodeSshUser + "@" + host
+        + ":/etc/pve/pve-root-ca.pem " + Pve.defaultCaPath
       steps.push({ kind: "note", key: "tls-command", name: command, copy: command })
       steps.push({ kind: "note", key: "tls-pickup", selectable: false,
         name: "Omaprox picks it up from there by itself. Signed by your own CA instead? Point \"caCert\" at its PEM file." })
@@ -295,44 +300,44 @@ Panel {
   // are or how to leave.
   readonly property string heroTitle: {
     if (filtering || filter !== "") return "Search"
-    if (!pve.configured) return "Omaprox"
-    var node = pve.selectedNode
+    if (!Pve.configured) return "Omaprox"
+    var node = Pve.selectedNode
     if (inNode && node) return node.name
-    var guest = pve.selectedGuest
+    var guest = Pve.selectedGuest
     if (inGuest && guest) return guest.name
-    var label = Api.hostLabel(pve.host)
+    var label = Api.hostLabel(Pve.host)
     return label !== "" ? label : "Proxmox"
   }
 
   readonly property string heroMeta: {
-    if (!pve.credentialsLoaded) return "Reading the token file"
-    if (!pve.configured) return "Not configured yet"
+    if (!Pve.credentialsLoaded) return "Reading the token file"
+    if (!Pve.configured) return "Not configured yet"
     if (filtering || filter !== "")
       return (matchCount === 0 ? "no matches" : matchCount + " matching")
         + "  ·  esc to leave search"
-    var node = pve.selectedNode
+    var node = Pve.selectedNode
     if (inNode && node)
-      return "node  ·  " + (pve.hostDown ? "not answering" : String(node.status || "unknown")) + "  ·  h to go back"
-    var guest = pve.selectedGuest
+      return "node  ·  " + (Pve.hostDown ? "not answering" : String(node.status || "unknown")) + "  ·  h to go back"
+    var guest = Pve.selectedGuest
     if (inGuest && guest) {
       return (guest.type === "lxc" ? "LXC " : "QEMU ") + guest.vmid
         + "  ·  " + guest.node + "  ·  h to go back"
     }
-    if (pve.lastError !== "") return pve.lastError
-    if (pve.credentialWarning !== "") return "token file readable by others  ·  chmod 600"
-    if (pve.guests.length === 0 && pve.refreshing) return "Reading the cluster"
-    return Model.clusterSummary(pve.guests)
-      + (pve.nodes.length > 1 ? "  ·  " + pve.nodes.length + " nodes" : "")
+    if (Pve.lastError !== "") return Pve.lastError
+    if (Pve.credentialWarning !== "") return "token file readable by others  ·  chmod 600"
+    if (Pve.guests.length === 0 && Pve.refreshing) return "Reading the cluster"
+    return Model.clusterSummary(Pve.guests)
+      + (Pve.nodes.length > 1 ? "  ·  " + Pve.nodes.length + " nodes" : "")
   }
 
   readonly property string heroDetail: {
-    if (!pve.configured) return "SETUP"
-    var node = pve.selectedNode
-    if (inNode && node) return pve.hostDown ? "NO ANSWER" : String(node.status || "").toUpperCase()
-    var guest = pve.selectedGuest
+    if (!Pve.configured) return "SETUP"
+    var node = Pve.selectedNode
+    if (inNode && node) return Pve.hostDown ? "NO ANSWER" : String(node.status || "").toUpperCase()
+    var guest = Pve.selectedGuest
     if (inGuest && guest && filter === "")
-      return pve.guestPaused(guest) ? "PAUSED" : String(guest.status || "").toUpperCase()
-    if (pve.alarms > 0) return pve.alarms + (pve.alarms === 1 ? " ALERT" : " ALERTS")
+      return Pve.guestPaused(guest) ? "PAUSED" : String(guest.status || "").toUpperCase()
+    if (Pve.alarms > 0) return Pve.alarms + (Pve.alarms === 1 ? " ALERT" : " ALERTS")
     return ""
   }
 
@@ -342,12 +347,12 @@ Panel {
   // owner.close(), i.e. through here. While pinned it is a no-op; every
   // explicit close (bar icon toggle, IPC) goes via forceClose() instead.
   function close() {
-    pve.cancelPower()
+    Pve.cancelPower()
     if (!pinned) controller.hide()
   }
 
   function forceClose() {
-    pve.cancelPower()
+    Pve.cancelPower()
     pinned = false
     controller.hide()
   }
@@ -397,7 +402,7 @@ Panel {
   }
 
   function moveCursor(dx, dy) {
-    pve.cancelPower()
+    Pve.cancelPower()
     pointerActive = false
     cursorActive = true
     if (dy !== 0 && rows.length > 0) {
@@ -419,7 +424,7 @@ Panel {
     if (!row) return false
     if (row.kind === "guest" && row.guest) {
       if (!inGuest) rememberPlace()
-      pve.selectGuest(row.key.indexOf("alert/") === 0 ? row.key.slice(6) : row.key)
+      Pve.selectGuest(row.key.indexOf("alert/") === 0 ? row.key.slice(6) : row.key)
       finishDrill()
       return true
     }
@@ -433,7 +438,7 @@ Panel {
   function enterNode(name) {
     if (!name) return
     if (!inGuest && !inNode) rememberPlace()
-    pve.selectGuest("node/" + name)
+    Pve.selectGuest("node/" + name)
     finishDrill()
   }
 
@@ -446,14 +451,18 @@ Panel {
     filtering = false
     cursorIndex = 0
     cursorActive = root.cursorMeaningful
-    keyCatcher.forceActiveFocus()
+    takeKeys()
+  }
+
+  function takeKeys() {
+    if (content.item) content.item.forceActiveFocus()
   }
 
   function goBack() {
     if (filter !== "" || filtering) { leaveSearch(); return true }
     if (!inGuest && !inNode) return false
     pointerActive = false
-    pve.selectGuest("")
+    Pve.selectGuest("")
     restorePlace()
     // The list has a cursor again, and it belongs where it was when you
     // drilled in rather than nowhere.
@@ -469,7 +478,7 @@ Panel {
     if (inGuest || inNode) cursorIndex = 0
     else restorePlace()
     clampCursor()
-    keyCatcher.forceActiveFocus()
+    takeKeys()
   }
 
   function setFilter(text) {
@@ -528,8 +537,8 @@ Panel {
   // one about a node, which takes every guest on it down: that needs a `y` or
   // a click, and Enter does nothing until it is answered.
   function enterAnswers() {
-    if (!pve.powerConfirm) return false
-    if (pve.powerConfirm.view !== "node") pve.confirmPower()
+    if (!Pve.powerConfirm) return false
+    if (Pve.powerConfirm.view !== "node") Pve.confirmPower()
     return true
   }
 
@@ -541,11 +550,11 @@ Panel {
     var row = currentRow
     if (!row) return
     if (row.kind === "note") {
-      if (row.copy) pve.copyToClipboard(row.copy, "command")
-      else if (row.link) pve.openUrl(row.link)
+      if (row.copy) Pve.copyToClipboard(row.copy, "command")
+      else if (row.link) Pve.openUrl(row.link)
       return
     }
-    if (row.guestKey === "wake") { pve.wakeHost(); return }
+    if (row.guestKey === "wake") { Pve.wakeHost(); return }
     // From the list, Enter drills into a guest or a node; once inside, it has
     // nowhere left to go and opens the web UI instead.
     if (!inGuest && !inNode && (row.kind === "guest" || row.kind === "node")) {
@@ -557,16 +566,16 @@ Panel {
 
   function openWebUi() {
     var guest = actionGuest
-    if (guest) { pve.openWebUi(guest); close(); return }
-    var node = pve.selectedNode
-    if (node) { pve.openNodeWebUi(node.name); close(); return }
+    if (guest) { Pve.openWebUi(guest); close(); return }
+    var node = Pve.selectedNode
+    if (node) { Pve.openNodeWebUi(node.name); close(); return }
     var row = currentRow
     if (row && (row.kind === "node" || row.vtype === "node")) {
-      pve.openNodeWebUi(row.name || row.node)
+      Pve.openNodeWebUi(row.name || row.node)
       close()
       return
     }
-    if (pve.host !== "") { pve.openUrl(Api.normalizeHost(pve.host)); close() }
+    if (Pve.host !== "") { Pve.openUrl(Api.normalizeHost(Pve.host)); close() }
   }
 
   // s, R and z. Each means one action for the guest under the cursor (or the
@@ -574,24 +583,24 @@ Panel {
   // nothing for a guest that offers none — so on a read-only token they are
   // dead keys, exactly as before.
   function powerKey(key) {
-    if (key === "s" && pve.wake && (inNode ? pve.selectedNode.name === pve.wake.name
+    if (key === "s" && Pve.wake && (inNode ? Pve.selectedNode.name === Pve.wake.name
         : cursorActive && currentRow && currentRow.guestKey === "wake")) {
-      pve.wakeHost()
+      Pve.wakeHost()
       return
     }
     if (inNode) {
-      if (key !== "z") pve.requestNodePower(key === "s" ? "shutdown" : "reboot")
+      if (key !== "z") Pve.requestNodePower(key === "s" ? "shutdown" : "reboot")
       return
     }
     var guest = actionGuest
     if (!guest) return
     var view = inGuest ? "guest" : "list"
-    var offered = pve.powerActionsFor(guest, view)
+    var offered = Pve.powerActionsFor(guest, view)
     var wanted = key === "s" ? ["start", "shutdown"]
       : key === "R" ? ["reboot"]
       : view === "guest" ? ["suspend", "resume"] : []
     for (var i = 0; i < wanted.length; i++) {
-      if (offered.indexOf(wanted[i]) >= 0) { pve.requestPower(guest, wanted[i], view); return }
+      if (offered.indexOf(wanted[i]) >= 0) { Pve.requestPower(guest, wanted[i], view); return }
     }
   }
 
@@ -602,14 +611,16 @@ Panel {
   // Enter would mean "open this row" to anyone looking at the panel. One asked
   // in a guest's or node's own view goes with that view, a search included.
   function dropStalePowerQuestion() {
-    var pending = pve.powerConfirm
+    // A closed panel on another monitor sees the question too, and has no say.
+    if (!opened) return
+    var pending = Pve.powerConfirm
     if (!pending) return
     if (pending.view !== "list") {
-      if (filter !== "" || pve.selectedKey !== pending.key) pve.cancelPower()
+      if (filter !== "" || Pve.selectedKey !== pending.key) Pve.cancelPower()
       return
     }
     var guest = root.cursorActive ? root.actionGuest : null
-    if (!guest || Model.guestKey(guest) !== pending.key) pve.cancelPower()
+    if (!guest || Model.guestKey(guest) !== pending.key) Pve.cancelPower()
   }
 
   // Checked against the shipped Nerd Font's charset: play, power, rotate, pause.
@@ -639,8 +650,8 @@ Panel {
 
   // The detail view's power keys, for the legend: only what is offered there.
   function powerLegend() {
-    if (inNode && pve.wake && !pve.wake.waking && pve.selectedNode.name === pve.wake.name) return "   s turn on"
-    var actions = inNode ? pve.nodeActions() : inGuest ? pve.powerActionsFor(pve.selectedGuest, "guest") : []
+    if (inNode && Pve.wake && !Pve.wake.waking && Pve.selectedNode.name === Pve.wake.name) return "   s turn on"
+    var actions = inNode ? Pve.nodeActions() : inGuest ? Pve.powerActionsFor(Pve.selectedGuest, "guest") : []
     var out = ""
     for (var i = 0; i < actions.length; i++)
       out += "   " + powerKeyFor(actions[i]) + " " + Model.powerWords(actions[i]).label.toLowerCase()
@@ -649,14 +660,14 @@ Panel {
 
   function openConsole() {
     var guest = actionGuest
-    if (guest) { if (pve.openConsole(guest)) close(); return }
+    if (guest) { if (Pve.openConsole(guest)) close(); return }
     // A node row in the list, or the node whose detail view is open.
     var row = currentRow
-    var node = pve.selectedNode
-      || (row && row.kind === "node" ? pve.nodeByName(row.name) : null)
-      || (row && row.vtype === "node" ? pve.nodeByName(row.node) : null)
-    if (node) { if (pve.openNodeConsole(node)) close(); return }
-    pve.flashStatus("Nothing selected")
+    var node = Pve.selectedNode
+      || (row && row.kind === "node" ? Pve.nodeByName(row.name) : null)
+      || (row && row.vtype === "node" ? Pve.nodeByName(row.node) : null)
+    if (node) { if (Pve.openNodeConsole(node)) close(); return }
+    Pve.flashStatus("Nothing selected")
   }
 
   // The address is the thing you actually paste somewhere else; the vmid is
@@ -674,21 +685,21 @@ Panel {
   function copyCurrent() {
     var row = currentRow
     if (!row) return
-    var node = pve.selectedNode
+    var node = Pve.selectedNode
     if (node && !actionGuest) {
-      pve.copyToClipboard(node.name, "node name")
+      Pve.copyToClipboard(node.name, "node name")
       return
     }
     if (row.kind === "node" || row.vtype === "node") {
-      pve.copyToClipboard(row.name || row.node, "node name")
+      Pve.copyToClipboard(row.name || row.node, "node name")
       return
     }
     var guest = actionGuest
     if (!guest) return
     var key = Model.guestKey(guest)
-    var address = Api.resolveAddress(guest, pve.configs[key] || null,
-      pve.agentAddresses[key] || "", pve.addressOverrides, pve.resolvedAddresses).address
-    pve.copyToClipboard(address, address === guest.name ? "guest name" : "address")
+    var address = Api.resolveAddress(guest, Pve.configs[key] || null,
+      Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses).address
+    Pve.copyToClipboard(address, address === guest.name ? "guest name" : "address")
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -699,7 +710,12 @@ Panel {
   // Reset to the top of the cluster list each time the panel opens. The poll
   // keeps running on its own schedule while it is open; rows reconcile in
   // place, so live updates never rebuild the view out from under the cursor.
-  onOpenedChanged: if (opened) {
+  onOpenedChanged: {
+    Pve.openPanels += opened ? 1 : -1
+    // A question goes with the panel that asked it: when that closes, or when
+    // the panel opens on another monitor.
+    if (opened || Pve.openPanels === 0) Pve.cancelPower()
+    if (!opened) return
     cursorActive = false
     cursorIndex = 0
     overviewCursor = 0
@@ -709,11 +725,11 @@ Panel {
     // Always reopen on the cluster list. A panel that reopens inside whichever
     // guest you last looked at is a panel you have to navigate out of before
     // you can see anything.
-    pve.selectGuest("")
+    Pve.selectGuest("")
     filter = ""
     filtering = false
-    pve.refresh()
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    Pve.refresh()
+    Qt.callLater(root.takeKeys)
   }
 
   onRowsChanged: {
@@ -725,12 +741,21 @@ Panel {
   onCursorIndexChanged: dropStalePowerQuestion()
   onCursorActiveChanged: dropStalePowerQuestion()
 
-  Component.onCompleted: reconcileRows()
+  Component.onCompleted: {
+    Pve.settings = settings
+    Pve.locked = sessionLocked
+    Pve.users++
+    reconcileRows()
+  }
 
-  Service {
-    id: pve
-    settings: root.settings
-    viewing: root.opened
+  // What this panel tells the shared service: the bar entry's settings, the
+  // lock state its bar knows, and that it exists.
+  readonly property bool sessionLocked: !!(bar && bar.sessionLocked)
+  onSessionLockedChanged: Pve.locked = sessionLocked
+  onSettingsChanged: Pve.settings = settings
+  Component.onDestruction: {
+    if (opened) Pve.openPanels--
+    Pve.users--
   }
 
   IpcHandler {
@@ -740,52 +765,52 @@ Panel {
     function show(): void { root.open() }
     function hide(): void { root.forceClose() }
     function toggle(): void { root.toggle() }
-    function refresh(): string { pve.refresh(); return "ok" }
+    function refresh(): string { Pve.refresh(); return "ok" }
     function status(): string {
-      if (!pve.configured) return "not configured"
-      return Api.hostLabel(pve.host) + " — " + Model.clusterSummary(pve.guests)
-        + (pve.alarms > 0 ? ", " + pve.alarms + " alerts" : "")
+      if (!Pve.configured) return "not configured"
+      return Api.hostLabel(Pve.host) + " — " + Model.clusterSummary(Pve.guests)
+        + (Pve.alarms > 0 ? ", " + Pve.alarms + " alerts" : "")
     }
     // Everything the panel knows about its own health, for debugging a widget
     // that renders empty without saying why.
     function diagnose(): string {
       return JSON.stringify({
-        credentialsPath: pve.credentialsPath,
-        credentialsLoaded: pve.credentialsLoaded,
-        credentialError: pve.credentialError,
-        hasToken: pve.token !== "",
-        host: pve.host,
-        resolvedHost: Api.normalizeHost(pve.host),
-        caCert: pve.caCert,
-        caSource: pve.caSource,
-        tlsUntrusted: pve.tlsUntrusted,
-        caUnusable: pve.caUnusable,
-        powerPermsLoaded: pve.powerPerms !== null,
-        powerGuests: pve.powerCount,
-        powerNode: pve.powerNode,
-        hostDown: pve.hostDown,
-        canWake: pve.wakeEntry !== null,
-        wake: pve.wake ? (pve.wake.waking ? "waking" : pve.wake.problem || "offered") : "",
-        powerQuestion: pve.powerConfirm ? pve.powerConfirm.action + " " + pve.powerConfirm.name : "",
-        powerTask: pve.powerTask ? pve.powerTask.action + " " + pve.powerTask.name : "",
-        hostError: pve.hostError,
-        credentialWarning: pve.credentialWarning,
-        configured: pve.configured,
-        refreshing: pve.refreshing,
-        lastError: pve.lastError,
-        lastRefreshMs: pve.lastRefreshMs,
-        nodes: pve.nodes.length,
-        guests: pve.guests.length,
-        configsCached: Object.keys(pve.configs).length,
-        agentAddresses: Object.keys(pve.agentAddresses).length,
-        resolvedAddresses: Object.keys(pve.resolvedAddresses).length,
-        alarms: pve.alarms,
-        showRunningCount: pve.showRunningCount,
-        smoothMeters: pve.smoothMeters,
-        selectedKey: pve.selectedKey,
-        selectedAddress: pve.selectedAddress,
-        statusLoaded: pve.guestStatus.key !== "",
-        rdpAvailable: pve.rdpAvailable,
+        credentialsPath: Pve.credentialsPath,
+        credentialsLoaded: Pve.credentialsLoaded,
+        credentialError: Pve.credentialError,
+        hasToken: Pve.token !== "",
+        host: Pve.host,
+        resolvedHost: Api.normalizeHost(Pve.host),
+        caCert: Pve.caCert,
+        caSource: Pve.caSource,
+        tlsUntrusted: Pve.tlsUntrusted,
+        caUnusable: Pve.caUnusable,
+        powerPermsLoaded: Pve.powerPerms !== null,
+        powerGuests: Pve.powerCount,
+        powerNode: Pve.powerNode,
+        hostDown: Pve.hostDown,
+        canWake: Pve.wakeEntry !== null,
+        wake: Pve.wake ? (Pve.wake.waking ? "waking" : Pve.wake.problem || "offered") : "",
+        powerQuestion: Pve.powerConfirm ? Pve.powerConfirm.action + " " + Pve.powerConfirm.name : "",
+        powerTask: Pve.powerTask ? Pve.powerTask.action + " " + Pve.powerTask.name : "",
+        hostError: Pve.hostError,
+        credentialWarning: Pve.credentialWarning,
+        configured: Pve.configured,
+        refreshing: Pve.refreshing,
+        lastError: Pve.lastError,
+        lastRefreshMs: Pve.lastRefreshMs,
+        nodes: Pve.nodes.length,
+        guests: Pve.guests.length,
+        configsCached: Object.keys(Pve.configs).length,
+        agentAddresses: Object.keys(Pve.agentAddresses).length,
+        resolvedAddresses: Object.keys(Pve.resolvedAddresses).length,
+        alarms: Pve.alarms,
+        showRunningCount: Pve.showRunningCount,
+        smoothMeters: Pve.smoothMeters,
+        selectedKey: Pve.selectedKey,
+        selectedAddress: Pve.selectedAddress,
+        statusLoaded: Pve.guestStatus.key !== "",
+        rdpAvailable: Pve.rdpAvailable,
         rows: root.rows.length,
         cursorIndex: root.cursorIndex,
         filter: root.filter
@@ -805,8 +830,8 @@ Panel {
     // cluster does not put a lonely 0 on the bar, and on a vertical bar, where
     // there is no width beside the icon; the tooltip still carries the totals.
     readonly property string countText:
-      pve.showRunningCount && pve.configured && pve.guests.length > 0 && !vertical
-        ? String(pve.running) : ""
+      Pve.showRunningCount && Pve.configured && Pve.guests.length > 0 && !vertical
+        ? String(Pve.running) : ""
 
     // Omarchy 4.5 fits iconComponent to the icon size, so a count drawn inside
     // it shrinks the icon along with it, and it gives the button a label slot
@@ -832,8 +857,8 @@ Panel {
       ? Style.bar.iconSlot + (countText !== "" ? Math.ceil(countMetrics.advanceWidth) + Style.space(4) : 0)
       : Style.bar.iconSlot + Style.space(12)
     opticalSize: hasLabelSlot ? Style.bar.iconCanvas : Style.bar.iconSlot + Style.space(1)
-    tooltipText: pve.configured
-      ? "Proxmox — " + Api.hostLabel(pve.host) + "  ·  " + Model.clusterSummary(pve.guests)
+    tooltipText: Pve.configured
+      ? "Proxmox — " + Api.hostLabel(Pve.host) + "  ·  " + Model.clusterSummary(Pve.guests)
       : "Proxmox — not configured"
     iconComponent: Component {
       Row {
@@ -844,9 +869,9 @@ Panel {
           iconSize: Style.space(12)
           color: root.barIconColor
           badgeColor: root.urgent
-          crossed: !pve.configured
-          warning: pve.configured && pve.alarms > 0
-          busy: pve.busySlow
+          crossed: !Pve.configured
+          warning: Pve.configured && Pve.alarms > 0
+          busy: Pve.busySlow
         }
 
         // 4.0 only; 4.5 draws the count in the label slot. Hidden rather than
@@ -863,8 +888,8 @@ Panel {
       }
     }
     onPressed: function(buttonCode) {
-      if (buttonCode === Qt.RightButton) pve.refresh()
-      else if (buttonCode === Qt.MiddleButton) { if (pve.host !== "") pve.openUrl(Api.normalizeHost(pve.host)) }
+      if (buttonCode === Qt.RightButton) Pve.refresh()
+      else if (buttonCode === Qt.MiddleButton) { if (Pve.host !== "") Pve.openUrl(Api.normalizeHost(Pve.host)) }
       else root.toggle()
     }
   }
@@ -877,7 +902,7 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: content.item
     // KeyboardPanel's own rule, plus: pinned is OnDemand, yielding or not, so
     // the keyboard goes to whatever was clicked last, this card included.
     // Never Exclusive while pinned, which would take it from a window in use.
@@ -888,9 +913,7 @@ Panel {
     // three-quarters empty. `list.contentHeight` is the sum of the delegate
     // heights and does not depend on how tall the view is, so this does not
     // feed back into itself; past the cap the list scrolls instead.
-    contentHeight: panel.fittedContentHeight(
-      headerColumn.implicitHeight + Style.space(18) + list.contentHeight + legend.implicitHeight,
-      Style.space(760))
+    contentHeight: panel.fittedContentHeight(content.item ? content.item.wantedHeight : 0, Style.space(760))
 
     // While pinned, hand the rest of the screen back to whatever is under it.
     //
@@ -915,341 +938,350 @@ Panel {
       height: root.pinned ? panel.contentHeight : panel.screenH
     }
 
-    PanelKeyCatcher {
-      id: keyCatcher
+    // Built when the panel opens and dropped once it has faded out.
+    Loader {
+      id: content
       anchors.fill: parent
-      // The filter field owns the keyboard while it is up; without this it
-      // would fight the panel's own bindings.
-      blocked: root.filtering
+      active: root.showing
 
-      HoverHandler { onPointChanged: if (hovered) root.pointerMoved(point.scenePosition) }
+      sourceComponent: PanelKeyCatcher {
+        id: keyCatcher
+        anchors.fill: parent
+        readonly property real wantedHeight: headerColumn.implicitHeight + Style.space(18)
+          + list.contentHeight + legend.implicitHeight
+        // The filter field owns the keyboard while it is up; without this it
+        // would fight the panel's own bindings.
+        blocked: root.filtering
 
-      onMoveRequested: function(dx, dy) {
-        // A readout has no cursor to move, but left is still how you get out
-        // of one — it is the drill-down axis rather than cursor movement, and
-        // swallowing the whole signal took `h`'s arrow twin with it.
-        if (!root.cursorMeaningful) {
-          if (dx < 0) root.goBack()
-          return
+        HoverHandler { onPointChanged: if (hovered) root.pointerMoved(point.scenePosition) }
+
+        onMoveRequested: function(dx, dy) {
+          // A readout has no cursor to move, but left is still how you get out
+          // of one — it is the drill-down axis rather than cursor movement, and
+          // swallowing the whole signal took `h`'s arrow twin with it.
+          if (!root.cursorMeaningful) {
+            if (dx < 0) root.goBack()
+            return
+          }
+          if (!root.cursorActive) { root.cursorActive = true; return }
+          root.moveCursor(dx, dy)
         }
-        if (!root.cursorActive) { root.cursorActive = true; return }
-        root.moveCursor(dx, dy)
-      }
-      onActivateRequested: {
-        // The guest view has no cursor, but a question can still be waiting.
-        if (root.enterAnswers()) return
-        if (root.cursorActive) root.activateCursor()
-      }
-      // Escape unwinds one level before it closes the panel, so it is never a
-      // choice between losing your place and losing the panel.
-      onCloseRequested: {
-        if (pve.powerConfirm) { pve.cancelPower(); return }
-        if (!root.goBack()) root.close()
-      }
-      onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(t) {
-        if (pve.powerConfirm && t === "y") { pve.confirmPower(); return }
-        if (t === "/") {
-          pve.cancelPower()
-          if (!root.inGuest && !root.inNode) root.rememberPlace()
-          root.filtering = true
-          Qt.callLater(function() { filterField.forceActiveFocus() })
+        onActivateRequested: {
+          // The guest view has no cursor, but a question can still be waiting.
+          if (root.enterAnswers()) return
+          if (root.cursorActive) root.activateCursor()
         }
-        // A manual refresh also re-reads what the token may do, so a grant or
-        // revoke in Proxmox shows up without waiting for the next check.
-        else if (t === "r") { pve.fetchPermissions(); pve.learnWake(); pve.refresh() }
-        else if (t === "t") root.openConsole()
-        else if (t === "o") root.openWebUi()
-        else if (t === "c") root.copyCurrent()
-        else if (t === "F") pve.forgetCredentials(root.actionGuest)
-        else if (t === "p") root.togglePin()
-        else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
-      }
+        // Escape unwinds one level before it closes the panel, so it is never a
+        // choice between losing your place and losing the panel.
+        onCloseRequested: {
+          if (Pve.powerConfirm) { Pve.cancelPower(); return }
+          if (!root.goBack()) root.close()
+        }
+        onTabRequested: function(direction) { root.switchPanel(direction) }
+        onTextKey: function(t) {
+          if (Pve.powerConfirm && t === "y") { Pve.confirmPower(); return }
+          if (t === "/") {
+            Pve.cancelPower()
+            if (!root.inGuest && !root.inNode) root.rememberPlace()
+            root.filtering = true
+            Qt.callLater(function() { filterField.forceActiveFocus() })
+          }
+          // A manual refresh also re-reads what the token may do, so a grant or
+          // revoke in Proxmox shows up without waiting for the next check.
+          else if (t === "r") { Pve.fetchPermissions(); Pve.learnWake(); Pve.refresh() }
+          else if (t === "t") root.openConsole()
+          else if (t === "o") root.openWebUi()
+          else if (t === "c") root.copyCurrent()
+          else if (t === "F") Pve.forgetCredentials(root.actionGuest)
+          else if (t === "p") root.togglePin()
+          else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
+        }
 
-      // Header pinned to the top, legend pinned to the bottom, list filling
-      // what is left. A single Column would have made the list's height depend
-      // on its own content, which is circular once the list can scroll.
-      Column {
-        id: headerColumn
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        spacing: Style.space(10)
+        // Header pinned to the top, legend pinned to the bottom, list filling
+        // what is left. A single Column would have made the list's height depend
+        // on its own content, which is circular once the list can scroll.
+        Column {
+          id: headerColumn
+          anchors.top: parent.top
+          anchors.left: parent.left
+          anchors.right: parent.right
+          spacing: Style.space(10)
 
-        Item {
-          id: pinRowHost
-          width: parent.width
-          // Tall enough for whichever of the two is taller, which is the hero
-          // every time — it stacks an icon, a title, a meta line and a detail
-          // pill, against a 20px button. Sized to the button alone, this row
-          // under-reported its height by more than half: the hero overflowed
-          // it, and the Column measured its spacing from a boundary sitting
-          // inside the hero, so the next section landed hard against the
-          // "3 UP · 1 DOWN" line instead of clear of it.
-          height: Math.max(hero.implicitHeight, pinButton.height)
+          Item {
+            id: pinRowHost
+            width: parent.width
+            // Tall enough for whichever of the two is taller, which is the hero
+            // every time — it stacks an icon, a title, a meta line and a detail
+            // pill, against a 20px button. Sized to the button alone, this row
+            // under-reported its height by more than half: the hero overflowed
+            // it, and the Column measured its spacing from a boundary sitting
+            // inside the hero, so the next section landed hard against the
+            // "3 UP · 1 DOWN" line instead of clear of it.
+            height: Math.max(hero.implicitHeight, pinButton.height)
 
-          PanelHero {
-            id: hero
-            // Narrowed so its trailing label ("2 ALERTS") ends clear of the
-            // pin — but only when there is a pin to stay clear of. An
-            // invisible item still reports its width, so reserving the gutter
-            // unconditionally left a button-sized hole at the right of the
-            // header on the multi-output sessions where the pin is hidden,
-            // with the alert pill stranded short of the edge.
-            width: parent.width - (pinButton.visible ? pinButton.width + Style.space(14) : 0)
-            title: root.heroTitle
-          meta: root.heroMeta
-          detail: root.heroDetail
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          iconOpacity: pve.configured ? 1.0 : 0.5
-          iconComponent: Component {
-            ProxmoxIcon {
-              iconSize: Style.font.display
-              color: root.foreground
-              badgeColor: root.urgent
-              crossed: !pve.configured
-              warning: pve.configured && pve.alarms > 0
-              busy: pve.busySlow
+            PanelHero {
+              id: hero
+              // Narrowed so its trailing label ("2 ALERTS") ends clear of the
+              // pin — but only when there is a pin to stay clear of. An
+              // invisible item still reports its width, so reserving the gutter
+              // unconditionally left a button-sized hole at the right of the
+              // header on the multi-output sessions where the pin is hidden,
+              // with the alert pill stranded short of the edge.
+              width: parent.width - (pinButton.visible ? pinButton.width + Style.space(14) : 0)
+              title: root.heroTitle
+            meta: root.heroMeta
+            detail: root.heroDetail
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            iconOpacity: Pve.configured ? 1.0 : 0.5
+            iconComponent: Component {
+              ProxmoxIcon {
+                iconSize: Style.font.display
+                color: root.foreground
+                badgeColor: root.urgent
+                crossed: !Pve.configured
+                warning: Pve.configured && Pve.alarms > 0
+                busy: Pve.busySlow
+              }
+            }
+            }
+
+            PanelActionButton {
+              id: pinButton
+              visible: root.pinAvailable
+              anchors.right: parent.right
+              // Hung from the top rather than centred. The row is as tall as the
+              // hero, and the hero's own trailing pill ("1 ALERT") rides on the
+              // title line — the first row of a Column centred in that height —
+              // so centring the pin here put it half a meta-line lower than the
+              // pill it sits beside.
+              anchors.top: parent.top
+              // Trimmed by eye against the pill beside it rather than computed:
+              // the tack's ink does not fill its box evenly, so the box lining
+              // up is not the same as the glyph looking lined up.
+              anchors.topMargin: 2
+              iconText: Model.glyphFor("pin")
+              tooltipText: root.pinned
+                ? "Unpin — outside clicks will dismiss"
+                : "Pin — keep the panel open"
+              foreground: root.pinned ? root.foreground : root.dim
+              hoverColor: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              size: Style.space(20)
+              bordered: root.pinned
+              onClicked: root.togglePin()
             }
           }
+
+          // Transient action feedback ("Console: nginx-proxy", "Copied address").
+          Text {
+            textFormat: Text.PlainText
+            visible: Pve.actionStatus !== ""
+            width: parent.width
+            text: Pve.actionStatus
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
           }
 
-          PanelActionButton {
-            id: pinButton
-            visible: root.pinAvailable
-            anchors.right: parent.right
-            // Hung from the top rather than centred. The row is as tall as the
-            // hero, and the hero's own trailing pill ("1 ALERT") rides on the
-            // title line — the first row of a Column centred in that height —
-            // so centring the pin here put it half a meta-line lower than the
-            // pill it sits beside.
-            anchors.top: parent.top
-            // Trimmed by eye against the pill beside it rather than computed:
-            // the tack's ink does not fill its box evenly, so the box lining
-            // up is not the same as the glyph looking lined up.
-            anchors.topMargin: 2
-            iconText: Model.glyphFor("pin")
-            tooltipText: root.pinned
-              ? "Unpin — outside clicks will dismiss"
-              : "Pin — keep the panel open"
-            foreground: root.pinned ? root.foreground : root.dim
-            hoverColor: root.foreground
-            fontFamily: root.fontFamily
-            fontSize: Style.font.bodySmall
-            size: Style.space(20)
-            bordered: root.pinned
-            onClicked: root.togglePin()
+          // The filter line. Deliberately not a text field. On Qt 6.12 under
+          // Wayland, a writable TextInput reads whatever another program offers on
+          // the clipboard each time the clipboard changes, focused or not, with
+          // no limit on size or time; an endless offer would freeze the whole
+          // shell, not just this panel. Keys are typed in here instead, the way
+          // Omarchy's own emoji picker takes its filter (filterKey), and paste
+          // goes through filterPaste. Input methods only reach text-input items,
+          // but a filter only ever matches Proxmox names and ids, which are
+          // plain ASCII.
+          BorderSurface {
+            id: filterField
+            readonly property var spec: Border.controlSpec("focus", root.foreground, Commons.Color.accent)
+            visible: root.filtering
+            width: parent.width
+            height: filterField.visible
+              ? filterText.implicitHeight + 2 * Style.spacing.inputPaddingY
+                + Border.top(filterField.spec) + Border.bottom(filterField.spec)
+              : 0
+            color: Style.controlFill(true, false, root.foreground, Commons.Color.accent)
+            borderSpec: filterField.spec
+            radius: Style.cornerRadius
+            Keys.onPressed: function(event) { root.filterKey(event) }
+
+            Text {
+              id: filterText
+              textFormat: Text.PlainText
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.spacing.controlPaddingX + Border.left(filterField.spec)
+              anchors.rightMargin: Style.spacing.controlPaddingX + Border.right(filterField.spec)
+              // A bar caret after what was typed; with nothing typed yet, the
+              // placeholder in the same muted colour the text field used.
+              text: root.filter !== "" ? root.filter + "\u258f" : "Filter guests"
+              color: root.filter !== "" ? root.foreground : Qt.darker(root.foreground, 1.6)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+              // Long filters keep their end in view, where the typing is.
+              elide: Text.ElideLeft
+            }
           }
         }
 
-        // Transient action feedback ("Console: nginx-proxy", "Copied address").
+        // Key legend, pinned to the bottom. Cheaper than a help panel and it
+        // stops the single-key shortcuts from being undiscoverable.
         Text {
           textFormat: Text.PlainText
-          visible: pve.actionStatus !== ""
-          width: parent.width
-          text: pve.actionStatus
+          id: legend
+          anchors.bottom: parent.bottom
+          anchors.left: parent.left
+          anchors.right: parent.right
+          // Hints are separated by three spaces. Inside a hint, the space between
+          // the key and what it does becomes a non-breaking one, so a narrow
+          // panel wraps between hints and never leaves a key at the end of one
+          // line with its meaning on the next ("p" / "pin").
+          text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
+          readonly property string hints: {
+            if (!Pve.configured) return "r retry   esc close"
+            if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
+            if (Pve.powerConfirm)
+              return (Pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Model.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
+            // "web" rather than "web ui": with a page pinned to the guest this
+            // key stops going to Proxmox, and a legend still promising the
+            // Proxmox UI would be describing the behaviour it replaced.
+            // No "j/k move" in a detail view: it does nothing there now, and a
+            // legend is a promise about which keys work.
+            if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + "   r refresh"
+            if (root.inGuest) {
+              return "h back   t console   o web   c copy"
+                + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"
+            }
+            // F works from the list too — it acts on the guest under the cursor —
+            // so the overview has to say so rather than leaving it a key you only
+            // find by drilling into a guest first.
+            return "j/k move   ⏎ stats   t console   o web"
+              + (root.canReset ? "   F reset" : "")
+              + (Pve.powerCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
+              + (root.pinAvailable ? "   p pin" : "") + "   r refresh"
+          }
           color: root.dim
           font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
+          font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
         }
 
-        // The filter line. Deliberately not a text field. On Qt 6.12 under
-        // Wayland, a writable TextInput reads whatever another program offers on
-        // the clipboard each time the clipboard changes, focused or not, with
-        // no limit on size or time; an endless offer would freeze the whole
-        // shell, not just this panel. Keys are typed in here instead, the way
-        // Omarchy's own emoji picker takes its filter (filterKey), and paste
-        // goes through filterPaste. Input methods only reach text-input items,
-        // but a filter only ever matches Proxmox names and ids, which are
-        // plain ASCII.
-        BorderSurface {
-          id: filterField
-          readonly property var spec: Border.controlSpec("focus", root.foreground, Commons.Color.accent)
-          visible: root.filtering
-          width: parent.width
-          height: filterField.visible
-            ? filterText.implicitHeight + 2 * Style.spacing.inputPaddingY
-              + Border.top(filterField.spec) + Border.bottom(filterField.spec)
-            : 0
-          color: Style.controlFill(true, false, root.foreground, Commons.Color.accent)
-          borderSpec: filterField.spec
-          radius: Style.cornerRadius
-          Keys.onPressed: function(event) { root.filterKey(event) }
+        // Everything below the hero is one virtualized list. A forty-guest
+        // cluster in a Repeater would build every delegate up front; this builds
+        // the handful that are on screen, owns its own scroll position, and
+        // keeps the cursor visible on j/k.
+        ListView {
+          id: list
+          anchors.top: headerColumn.bottom
+          anchors.topMargin: Style.space(10)
+          anchors.bottom: legend.top
+          anchors.bottomMargin: Style.space(8)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          spacing: Style.space(2)
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          interactive: contentHeight > height
+          ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-          Text {
-            id: filterText
-            textFormat: Text.PlainText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: Style.spacing.controlPaddingX + Border.left(filterField.spec)
-            anchors.rightMargin: Style.spacing.controlPaddingX + Border.right(filterField.spec)
-            // A bar caret after what was typed; with nothing typed yet, the
-            // placeholder in the same muted colour the text field used.
-            text: root.filter !== "" ? root.filter + "\u258f" : "Filter guests"
-            color: root.filter !== "" ? root.foreground : Qt.darker(root.foreground, 1.6)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            // Long filters keep their end in view, where the typing is.
-            elide: Text.ElideLeft
+          model: rowModel
+          currentIndex: root.cursorIndex
+          // Deferred a turn: the model is rebuilt on every poll and on every
+          // filter keystroke, and swapping it resets the view out from under an
+          // immediate call.
+          onCurrentIndexChanged: if (currentIndex >= 0) Qt.callLater(keepCurrentVisible)
+          function keepCurrentVisible() {
+            if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
           }
-        }
-      }
 
-      // Key legend, pinned to the bottom. Cheaper than a help panel and it
-      // stops the single-key shortcuts from being undiscoverable.
-      Text {
-        textFormat: Text.PlainText
-        id: legend
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        // Hints are separated by three spaces. Inside a hint, the space between
-        // the key and what it does becomes a non-breaking one, so a narrow
-        // panel wraps between hints and never leaves a key at the end of one
-        // line with its meaning on the next ("p" / "pin").
-        text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
-        readonly property string hints: {
-          if (!pve.configured) return "r retry   esc close"
-          if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
-          if (pve.powerConfirm)
-            return (pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
-          // "web" rather than "web ui": with a page pinned to the guest this
-          // key stops going to Proxmox, and a legend still promising the
-          // Proxmox UI would be describing the behaviour it replaced.
-          // No "j/k move" in a detail view: it does nothing there now, and a
-          // legend is a promise about which keys work.
-          if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + "   r refresh"
-          if (root.inGuest) {
-            return "h back   t console   o web   c copy"
-              + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"
-          }
-          // F works from the list too — it acts on the guest under the cursor —
-          // so the overview has to say so rather than leaving it a key you only
-          // find by drilling into a guest first.
-          return "j/k move   ⏎ stats   t console   o web"
-            + (root.canReset ? "   F reset" : "")
-            + (pve.powerCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
-            + (root.pinAvailable ? "   p pin" : "") + "   r refresh"
-        }
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        wrapMode: Text.WordWrap
-      }
+          delegate: Item {
+            id: rowItem
+            required property var rowData
+            required property int index
 
-      // Everything below the hero is one virtualized list. A forty-guest
-      // cluster in a Repeater would build every delegate up front; this builds
-      // the handful that are on screen, owns its own scroll position, and
-      // keeps the cursor visible on j/k.
-      ListView {
-        id: list
-        anchors.top: headerColumn.bottom
-        anchors.topMargin: Style.space(10)
-        anchors.bottom: legend.top
-        anchors.bottomMargin: Style.space(8)
-        anchors.left: parent.left
-        anchors.right: parent.right
-        spacing: Style.space(2)
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            width: ListView.view.width
+            height: rowColumn.implicitHeight
 
-        model: rowModel
-        currentIndex: root.cursorIndex
-        // Deferred a turn: the model is rebuilt on every poll and on every
-        // filter keystroke, and swapping it resets the view out from under an
-        // immediate call.
-        onCurrentIndexChanged: if (currentIndex >= 0) Qt.callLater(keepCurrentVisible)
-        function keepCurrentVisible() {
-          if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
-        }
-
-        delegate: Item {
-          id: rowItem
-          required property var rowData
-          required property int index
-
-          width: ListView.view.width
-          height: rowColumn.implicitHeight
-
-          Column {
-            id: rowColumn
-            width: parent.width
-            spacing: Style.space(4)
-
-            // Breathing room above a section rule. It has to be its own item:
-            // padding the separator's own height paints the whole thing, and a
-            // 1px rule becomes a nine-pixel slab.
-            Item {
-              visible: rowItem.index > 0 && rowItem.rowData.sectionTitle !== ""
-              width: 1
-              height: Style.space(8)
-            }
-
-            PanelSeparator {
-              visible: rowItem.index > 0 && rowItem.rowData.sectionTitle !== ""
-              foreground: root.foreground
-            }
-
-            PanelSectionHeader {
-              visible: rowItem.rowData.sectionTitle !== ""
-              text: rowItem.rowData.sectionTitle
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            // The highlight lives on the row slot rather than inside the row
-            // component, because the delegate knows its own index the moment
-            // it is constructed and the loaded component does not — its
-            // rowIndex arrives through the Binding below, one step later. Left
-            // inside, the selected row was built with rowIndex at its -1
-            // default and hasCursor false, then flipped true when the Binding
-            // landed, and CursorSurface animated that difference over 60ms.
-            // Every poll rebuilds these delegates, so that fade replayed on
-            // the selected row on every refresh.
-            CursorSurface {
+            Column {
+              id: rowColumn
               width: parent.width
-              height: rowLoader.implicitHeight
-              hasCursor: root.cursorActive && root.cursorIndex === rowItem.index
-              // Link rows stay painted as selected: a permanent affordance
-              // that the row is actionable, independent of the cursor.
-              current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy))
+              spacing: Style.space(4)
 
-              Loader {
-                id: rowLoader
+              // Breathing room above a section rule. It has to be its own item:
+              // padding the separator's own height paints the whole thing, and a
+              // 1px rule becomes a nine-pixel slab.
+              Item {
+                visible: rowItem.index > 0 && rowItem.rowData.sectionTitle !== ""
+                width: 1
+                height: Style.space(8)
+              }
+
+              PanelSeparator {
+                visible: rowItem.index > 0 && rowItem.rowData.sectionTitle !== ""
+                foreground: root.foreground
+              }
+
+              PanelSectionHeader {
+                visible: rowItem.rowData.sectionTitle !== ""
+                text: rowItem.rowData.sectionTitle
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+              }
+
+              // The highlight lives on the row slot rather than inside the row
+              // component, because the delegate knows its own index the moment
+              // it is constructed and the loaded component does not — its
+              // rowIndex arrives through the Binding below, one step later. Left
+              // inside, the selected row was built with rowIndex at its -1
+              // default and hasCursor false, then flipped true when the Binding
+              // landed, and CursorSurface animated that difference over 60ms.
+              // Every poll rebuilds these delegates, so that fade replayed on
+              // the selected row on every refresh.
+              CursorSurface {
                 width: parent.width
-                sourceComponent: {
-                  switch (rowItem.rowData.kind) {
-                  case "guest": return guestComponent
-                  case "node": return nodeComponent
-                  case "meter": return meterComponent
-                  case "kv": return kvComponent
-                  case "power": return powerComponent
+                height: rowLoader.implicitHeight
+                hasCursor: root.cursorActive && root.cursorIndex === rowItem.index
+                // Link rows stay painted as selected: a permanent affordance
+                // that the row is actionable, independent of the cursor.
+                current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy))
+
+                Loader {
+                  id: rowLoader
+                  width: parent.width
+                  sourceComponent: {
+                    switch (rowItem.rowData.kind) {
+                    case "guest": return guestComponent
+                    case "node": return nodeComponent
+                    case "meter": return meterComponent
+                    case "kv": return kvComponent
+                    case "power": return powerComponent
+                    }
+                    return noteComponent
                   }
-                  return noteComponent
                 }
               }
-            }
 
-            // Bindings rather than assignment in onLoaded: the ListView
-            // recycles delegates, so the item outlives the rowData it was
-            // first handed and would otherwise render a stale row.
-            Binding {
-              target: rowLoader.item
-              property: "row"
-              value: rowItem.rowData
-              when: rowLoader.item !== null
-            }
+              // Bindings rather than assignment in onLoaded: the ListView
+              // recycles delegates, so the item outlives the rowData it was
+              // first handed and would otherwise render a stale row.
+              Binding {
+                target: rowLoader.item
+                property: "row"
+                value: rowItem.rowData
+                when: rowLoader.item !== null
+              }
 
-            Binding {
-              target: rowLoader.item
-              property: "rowIndex"
-              value: rowItem.index
-              when: rowLoader.item !== null
+              Binding {
+                target: rowLoader.item
+                property: "rowIndex"
+                value: rowItem.index
+                when: rowLoader.item !== null
+              }
             }
           }
         }
@@ -1341,7 +1373,7 @@ Panel {
     // Only animates once the bar has been seeded, so the jump to the
     // remembered level on creation is instant and invisible.
     Behavior on fill {
-      enabled: pve.smoothMeters && meter.seeded
+      enabled: Pve.smoothMeters && meter.seeded
       NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
     }
     function reseed() {
@@ -1384,7 +1416,7 @@ Panel {
     // Whether this guest's web button goes somewhere of its own or to the
     // Proxmox page for it. Both are worth a button; only one is worth saying
     // out loud.
-    readonly property bool hasOwnPage: !!(entry.guest && pve.hasCustomWebPage(entry.guest))
+    readonly property bool hasOwnPage: !!(entry.guest && Pve.hasCustomWebPage(entry.guest))
     // On the row under the cursor, a guest the token may power trades its
     // figures for its power buttons, or for the question one of them asked.
     // Keyed by the guest rather than the row, so the copy under NEEDS
@@ -1392,7 +1424,7 @@ Panel {
     readonly property bool hasCursor: root.cursorActive && root.cursorIndex === entry.rowIndex
     readonly property string guestKey: entry.guest ? Model.guestKey(entry.guest) : ""
     readonly property bool confirming: entry.hasCursor && entry.guestKey !== ""
-      && !!pve.powerConfirm && pve.powerConfirm.view === "list" && pve.powerConfirm.key === entry.guestKey
+      && !!Pve.powerConfirm && Pve.powerConfirm.view === "list" && Pve.powerConfirm.key === entry.guestKey
     readonly property bool showPower: entry.hasCursor && !entry.confirming
       && !!(entry.row && entry.row.powerActions && entry.row.powerActions.length > 0)
     // Room for both buttons. Widening the inset rather than overlaying them
@@ -1517,7 +1549,7 @@ Panel {
       bordered: true
       onClicked: {
         root.setCursor(entry.rowIndex)
-        if (entry.guest && pve.openConsole(entry.guest)) root.close()
+        if (entry.guest && Pve.openConsole(entry.guest)) root.close()
       }
     }
 
@@ -1543,7 +1575,7 @@ Panel {
           bordered: true
           onClicked: {
             root.setCursor(entry.rowIndex)
-            pve.requestPower(entry.guest, modelData, "list")
+            Pve.requestPower(entry.guest, modelData, "list")
           }
         }
       }
@@ -1560,7 +1592,7 @@ Panel {
       Text {
         textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
-        text: entry.confirming ? Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "?" : ""
+        text: entry.confirming ? Model.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "?" : ""
         color: Commons.Color.accent
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -1575,7 +1607,7 @@ Panel {
         fontSize: Style.font.bodySmall
         size: Style.space(20)
         bordered: true
-        onClicked: pve.confirmPower()
+        onClicked: Pve.confirmPower()
       }
 
       PanelActionButton {
@@ -1587,7 +1619,7 @@ Panel {
         fontSize: Style.font.bodySmall
         size: Style.space(20)
         bordered: true
-        onClicked: pve.cancelPower()
+        onClicked: Pve.cancelPower()
       }
     }
   }
@@ -1843,8 +1875,8 @@ Panel {
       onPointedChanged: if (pointed) root.setCursor(note.rowIndex)
       onClicked: {
         root.setCursor(note.rowIndex)
-        if (note.isCopy) pve.copyToClipboard(note.row.copy, "command")
-        else if (note.isLink) pve.openUrl(note.row.link)
+        if (note.isCopy) Pve.copyToClipboard(note.row.copy, "command")
+        else if (note.isLink) Pve.openUrl(note.row.link)
       }
     }
   }
@@ -1864,9 +1896,9 @@ Panel {
     property int rowIndex: -1
 
     readonly property bool isNode: !!row && String(row.guestKey || "").indexOf("node/") === 0
-    readonly property var guest: row && !isNode ? pve.guestByKey(String(row.guestKey || "")) : null
-    readonly property var confirm: row && pve.powerConfirm && pve.powerConfirm.view !== "list"
-      && pve.powerConfirm.key === row.guestKey ? pve.powerConfirm : null
+    readonly property var guest: row && !isNode ? Pve.guestByKey(String(row.guestKey || "")) : null
+    readonly property var confirm: row && Pve.powerConfirm && Pve.powerConfirm.view !== "list"
+      && Pve.powerConfirm.key === row.guestKey ? Pve.powerConfirm : null
 
     implicitHeight: powerColumn.implicitHeight + Style.spacing.lg
 
@@ -1906,8 +1938,8 @@ Panel {
             fontFamily: root.fontFamily
             fontSize: Style.font.bodySmall
             iconSize: Style.font.bodySmall
-            onClicked: modelData.id === "wake" ? pve.wakeHost() : power.isNode ? pve.requestNodePower(modelData.id)
-              : pve.requestPower(power.guest, modelData.id, "guest")
+            onClicked: modelData.id === "wake" ? Pve.wakeHost() : power.isNode ? Pve.requestNodePower(modelData.id)
+              : Pve.requestPower(power.guest, modelData.id, "guest")
           }
         }
       }
@@ -1960,7 +1992,7 @@ Panel {
               foreground: root.foreground
               fontFamily: root.fontFamily
               fontSize: Style.font.bodySmall
-              onClicked: pve.confirmPower()
+              onClicked: Pve.confirmPower()
             }
 
             Button {
@@ -1969,7 +2001,7 @@ Panel {
               foreground: root.dim
               fontFamily: root.fontFamily
               fontSize: Style.font.bodySmall
-              onClicked: pve.cancelPower()
+              onClicked: Pve.cancelPower()
             }
           }
         }

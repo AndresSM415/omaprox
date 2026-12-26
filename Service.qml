@@ -1,20 +1,33 @@
+pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import "Api.js" as Api
 import "Model.js" as Model
 
-// Everything stateful for the Omaprox widget: credentials, the poll, the
-// per-guest detail fetches, and the console launcher. The panel reads
+// Everything stateful for Omaprox: credentials, the poll, the per-guest detail
+// fetches, the power actions and the console launcher. The panel reads
 // properties off this and never talks to the network itself.
 //
-// Nothing in here writes to Proxmox. Every request is a GET, and the console
-// actions spawn a window rather than asking the cluster to do anything.
+// There is one of these however many monitors there are, under the name Pve
+// (see qmldir). Omarchy builds a bar, and so a panel, for each monitor; when
+// each had its own copy of this, every request went out once a monitor. Only
+// one panel is ever open, so the selection and a pending question can be
+// shared too, but a closed panel must leave them alone.
 Item {
   id: root
   visible: false
 
+  // Set by the panels, which all belong to the same entry in the bar.
   property var settings: ({})
+  // How many panels exist, and how many are open. Without a panel (the last
+  // monitor gone, the plugin switched off) nothing here runs.
+  property int users: 0
+  property int openPanels: 0
+  // While the screen is locked nobody is looking, so nothing is asked for. The
+  // poll starts again, at once, when it is unlocked.
+  property bool locked: false
+  readonly property bool awake: users > 0 && !locked
 
   // --- credentials ---------------------------------------------------------
   //
@@ -150,9 +163,9 @@ Item {
     root.stopWaking("")
   }
 
-  // Whether the panel is open. The bar icon needs only the cluster-wide poll;
-  // a guest's or node's own figures are asked for while someone can see them.
-  property bool viewing: true
+  // Whether a panel is open. The bar icon needs only the cluster-wide poll; a
+  // guest's or node's own figures are asked for while someone can see them.
+  readonly property bool viewing: openPanels > 0
 
   // A node is selected through the same key channel as a guest, namespaced
   // with a "node/" prefix so the two can never collide.
@@ -351,7 +364,7 @@ Item {
   Timer {
     interval: 3000
     repeat: true
-    running: true
+    running: root.awake
     triggeredOnStart: true
     onTriggered: if (!fileStat.running) fileStat.running = true
   }
@@ -1432,7 +1445,7 @@ Item {
     id: pollTimer
     interval: root.refreshIntervalSec * 1000
     repeat: true
-    running: true
+    running: root.awake
     triggeredOnStart: true
     onTriggered: root.refresh()
   }

@@ -109,6 +109,22 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   comes from the node's own field and is checked by `Api.wakeAddress` and again
   by the helper; the field's broadcast address is ignored, so the server never
   picks where this computer sends.
+- **One service for every monitor** (0.4.0). Omarchy builds a bar for each
+  monitor, and a panel with it. `Service.qml` is a QML singleton that `qmldir`
+  names `Pve`, so there is one poll, one set of answers and one power action at
+  a time however many monitors there are. Consequences:
+  - it stops when no panel is left (`users`) and while the screen is locked
+    (`locked`), and polls at once on unlock;
+  - the selection and a pending question are shared, and only the open panel
+    may change them. A closed one must not touch `Pve` from its row or cursor
+    handlers;
+  - it is as long-lived as the shell. Reloading the plugin keeps the old one,
+    so run `omarchy restart shell` after changing `Service.qml`;
+  - a member that does not exist reads as undefined, so `dev/check-qml.mjs`
+    checks every `Pve.x`.
+- **A closed panel holds no rows and no content** (0.4.0). The `Loader` in
+  `Panel.qml` builds them on opening and drops them after the closing fade
+  (`showing`), so nothing outside it may name an item inside it.
 - **A question goes when its view does** (0.4.0). One asked in a guest's view
   used to survive opening a search, where Enter on a result would have
   confirmed it unseen (`Panel.dropStalePowerQuestion`).

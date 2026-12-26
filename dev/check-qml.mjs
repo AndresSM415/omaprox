@@ -11,6 +11,9 @@
 //    all, and an import or export would make it a module, which QML does not
 //    load this way.
 //
+// 3. Every Pve.x the QML uses is a member of the shared service, Service.qml,
+//    and qmldir gives it that name. A wrong one reads as undefined.
+//
 //   node check-qml.mjs [plugin-dir]     defaults to this checkout
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -45,13 +48,19 @@ function stripComments(text) {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
+const service = stripComments(readFileSync(base + "Service.qml", "utf8"));
+defined.Pve = new Set([...service.matchAll(/^  (?:(?:readonly |required )*property [\w<>.]+|function) (\w+)/gm)].map((m) => m[1]));
+scripts.Pve = "Service.qml";
+if (!/^singleton Pve 1\.0 Service\.qml$/m.test(readFileSync(base + "qmldir", "utf8")) || !/^pragma Singleton$/m.test(service))
+  fail("qmldir and Service.qml must agree that Pve is a singleton, or every monitor gets its own");
+
 const qmlFiles = readdirSync(base).filter((f) => f.endsWith(".qml")).sort();
 let uses = 0;
 for (const file of qmlFiles) {
   const lines = stripComments(readFileSync(base + file, "utf8")).split("\n");
   lines.forEach((line, i) => {
     if (/^\s*import\b/.test(line)) return; // `import "Api.js" as Api` names the file, not a member
-    for (const m of line.matchAll(/\b(Api|Model)\.([A-Za-z_$][\w$]*)/g)) {
+    for (const m of line.matchAll(/\b(Api|Model|Pve)\.([A-Za-z_$][\w$]*)/g)) {
       uses++;
       if (!defined[m[1]].has(m[2]))
         fail(`${file}:${i + 1} uses ${m[1]}.${m[2]}, which ${scripts[m[1]]} does not define`);
@@ -63,5 +72,5 @@ if (failures) {
   console.error(`${failures} problem${failures === 1 ? "" : "s"}`);
   process.exit(1);
 }
-console.log(`✓ ${uses} uses of Api and Model across ${qmlFiles.length} QML files all resolve, ` +
-  `and ${Object.keys(scripts).length} scripts parse as ES2017`);
+console.log(`✓ ${uses} uses of Api, Model and Pve across ${qmlFiles.length} QML files all resolve, ` +
+  `and Api.js and Model.js parse as ES2017`);

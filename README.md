@@ -36,6 +36,13 @@ Plugins run unsandboxed inside the Omarchy shell process with your
 permissions, so only add repos you trust. Omaprox installs nothing outside
 its own folder: no hooks, no sudo, no files elsewhere on the system.
 
+To update, restart the shell afterwards. Omarchy keeps running the version it
+has loaded until then:
+
+```bash
+omarchy plugin update io.github.andressm415.omaprox && omarchy restart shell
+```
+
 ## Connect your cluster
 
 Three steps: create a token in Proxmox, write it to a file, and trust the
@@ -378,7 +385,7 @@ Everything else lives in the widget's entry in
 |---|---|---|
 | `host` | — | any node in the cluster; scheme and port are filled in |
 | `credentialsPath` | `~/.config/omaprox/token` | where the token file lives |
-| `refreshIntervalSec` | 10 | how often the overview refreshes |
+| `refreshIntervalSec` | 10 | how often the overview refreshes; once for all monitors, and not while the screen is locked |
 | `caCert` | `pve-root-ca.pem` beside the token, if present | PEM for the CA that signed the Proxmox certificate; without one, the system's CAs. The certificate is always verified |
 | `nodeSshUser` | `root` | user for the container console, which lands on the node |
 | `guestSshUser` | `root` | user for the Linux VM console, which lands on the guest |
