@@ -58,6 +58,22 @@ Panel {
   // back from a guest to find the cursor reset to the top is the small thing
   // that makes a drill-down feel like a maze.
   property int overviewCursor: 0
+  // The row's own key as well as its number: a search numbers its rows
+  // differently, and a poll can reorder them while you are inside.
+  property string overviewKey: ""
+
+  // Only the mouse really moving points at a row. The keys redraw the list
+  // under a mouse that is sitting still, and whatever row lands beneath it is
+  // reported as entered, which took the cursor away from the row just left.
+  // Where the mouse is when the panel opens is only where moving starts from.
+  property bool pointerActive: false
+  property point pointerSpot: Qt.point(-1, -1)
+  function pointerMoved(spot) {
+    if (spot.x === pointerSpot.x && spot.y === pointerSpot.y) return
+    var first = pointerSpot.x < 0
+    pointerSpot = spot
+    if (!first) pointerActive = true
+  }
 
   // Pinned: the panel ignores outside clicks (and a final Escape) and stays
   // where it is until unpinned or explicitly closed from the bar icon.
@@ -368,8 +384,21 @@ Panel {
     }
   }
 
+  function rememberPlace() {
+    overviewCursor = cursorIndex
+    overviewKey = currentRow ? String(currentRow.key || "") : ""
+  }
+
+  function restorePlace() {
+    cursorIndex = overviewCursor
+    if (overviewKey === "") return
+    for (var i = 0; i < rows.length; i++)
+      if (rows[i].key === overviewKey) { cursorIndex = i; return }
+  }
+
   function moveCursor(dx, dy) {
     pve.cancelPower()
+    pointerActive = false
     cursorActive = true
     if (dy !== 0 && rows.length > 0) {
       var next = cursorIndex
@@ -389,7 +418,7 @@ Panel {
     var row = currentRow
     if (!row) return false
     if (row.kind === "guest" && row.guest) {
-      if (!inGuest) overviewCursor = cursorIndex
+      if (!inGuest) rememberPlace()
       pve.selectGuest(row.key.indexOf("alert/") === 0 ? row.key.slice(6) : row.key)
       finishDrill()
       return true
@@ -403,7 +432,7 @@ Panel {
 
   function enterNode(name) {
     if (!name) return
-    if (!inGuest && !inNode) overviewCursor = cursorIndex
+    if (!inGuest && !inNode) rememberPlace()
     pve.selectGuest("node/" + name)
     finishDrill()
   }
@@ -412,6 +441,7 @@ Panel {
   // holds the keyboard while it is up, so it has to be dropped here or the
   // next keystroke resumes filtering.
   function finishDrill() {
+    pointerActive = false
     filter = ""
     filtering = false
     cursorIndex = 0
@@ -422,8 +452,9 @@ Panel {
   function goBack() {
     if (filter !== "" || filtering) { leaveSearch(); return true }
     if (!inGuest && !inNode) return false
+    pointerActive = false
     pve.selectGuest("")
-    cursorIndex = overviewCursor
+    restorePlace()
     // The list has a cursor again, and it belongs where it was when you
     // drilled in rather than nowhere.
     cursorActive = true
@@ -432,14 +463,17 @@ Panel {
   }
 
   function leaveSearch() {
+    pointerActive = false
     filtering = false
     filter = ""
-    cursorIndex = inGuest || inNode ? 0 : overviewCursor
+    if (inGuest || inNode) cursorIndex = 0
+    else restorePlace()
     clampCursor()
     keyCatcher.forceActiveFocus()
   }
 
   function setFilter(text) {
+    pointerActive = false
     filter = String(text).slice(0, maxFilterLength)
     cursorIndex = 0
     cursorActive = true
@@ -643,6 +677,9 @@ Panel {
     cursorActive = false
     cursorIndex = 0
     overviewCursor = 0
+    overviewKey = ""
+    pointerActive = false
+    pointerSpot = Qt.point(-1, -1)
     // Always reopen on the cluster list. A panel that reopens inside whichever
     // guest you last looked at is a panel you have to navigate out of before
     // you can see anything.
@@ -853,6 +890,8 @@ Panel {
       // would fight the panel's own bindings.
       blocked: root.filtering
 
+      HoverHandler { onPointChanged: if (hovered) root.pointerMoved(point.scenePosition) }
+
       onMoveRequested: function(dx, dy) {
         // A readout has no cursor to move, but left is still how you get out
         // of one — it is the drill-down axis rather than cursor movement, and
@@ -878,7 +917,11 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (pve.powerConfirm && t === "y") { pve.confirmPower(); return }
-        if (t === "/") { root.filtering = true; Qt.callLater(function() { filterField.forceActiveFocus() }) }
+        if (t === "/") {
+          if (!root.inGuest && !root.inNode) root.rememberPlace()
+          root.filtering = true
+          Qt.callLater(function() { filterField.forceActiveFocus() })
+        }
         // A manual refresh also re-reads what the token may do, so a grant or
         // revoke in Proxmox shows up without waiting for the next check.
         else if (t === "r") { pve.fetchPermissions(); pve.refresh() }
@@ -1407,7 +1450,8 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onEntered: root.setCursor(entry.rowIndex)
+      readonly property bool pointed: containsMouse && root.pointerActive
+      onPointedChanged: if (pointed) root.setCursor(entry.rowIndex)
       onClicked: { root.setCursor(entry.rowIndex); root.activateCursor() }
     }
 
@@ -1762,7 +1806,8 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: note.isLink || note.isCopy ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onEntered: root.setCursor(note.rowIndex)
+      readonly property bool pointed: containsMouse && root.pointerActive
+      onPointedChanged: if (pointed) root.setCursor(note.rowIndex)
       onClicked: {
         root.setCursor(note.rowIndex)
         if (note.isCopy) pve.copyToClipboard(note.row.copy, "command")
