@@ -1,19 +1,16 @@
 pragma Singleton
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import "core"
 import "console"
 import "power"
 import "wake"
 import "core/address.mjs" as Address
 import "core/transport.mjs" as Transport
-import "core/files.mjs" as Files
 import "cluster/cluster.mjs" as Cluster
 import "cluster/health.mjs" as Health
 import "cluster/node.mjs" as NodePage
 import "guest/config.mjs" as GuestConfig
-import "wake/wake.mjs" as Wake
 import "console/console.mjs" as Console
 
 // Everything stateful for Omaprox: credentials, the poll and the per-guest
@@ -105,6 +102,7 @@ Item {
   readonly property PowerActions power: PowerActions { service: root }
   readonly property HostWake wake: HostWake { service: root }
   readonly property Consoles consoles: Consoles { service: root }
+  readonly property LocalFiles files: LocalFiles { service: root }
 
   // --- reach ---------------------------------------------------------------
   // Polls in a row that found nobody at the host's address. One can be a blip;
@@ -306,181 +304,12 @@ Item {
     }
   }
 
-  // ------------------------------------------------------------- credentials
-
-  // The token file, the cluster CA and the two stores are polled, not watched.
-  // One stat every three seconds says whether each is there, what kind of file
-  // it is and whether it changed, without opening any of them. Only a changed
-  // token file or store is read, and then by a capped read (Files.boundedRead),
-  // never whole. The CA is not read at all: curl reads it, so knowing it is
-  // there is all this needs. Polling also does away with the watcher's blind
-  // spots: a file whose directory did not exist yet, and an editor that saves
-  // by renaming a new file over the old one.
-  property var fileSignatures: ({})
-
-  Timer {
-    interval: 3000
-    repeat: true
-    running: root.awake
-    triggeredOnStart: true
-    onTriggered: if (!fileStat.running) fileStat.running = true
-  }
-
-  Process {
-    id: fileStat
-    command: Files.statCommand([root.credentialsPath, root.defaultCaPath,
-      root.addressStorePath, root.webPageStorePath, root.wakeStorePath])
-    stdout: StdioCollector { id: fileStatOut; waitForEnd: true }
-    // stat exits 1 when a file is missing, which is a normal state here; what
-    // it printed for the others is still right.
-    onExited: root.applyFileStat(Files.parseFileStat(fileStatOut.text))
-  }
-
-  function applyFileStat(stats) {
-    var seen = {}
-    var paths = [credentialsPath, defaultCaPath, addressStorePath, webPageStorePath, wakeStorePath]
-    for (var i = 0; i < paths.length; i++) {
-      var st = stats[paths[i]] || null
-      seen[paths[i]] = st ? st.signature : ""
-    }
-
-    var token = stats[credentialsPath] || null
-    // The mode is checked on every poll, so fixing it clears the warning
-    // within seconds. 63 is 0o077: any bit for group or others.
-    credentialWarning = token && (token.mode & 63) !== 0
-      ? "The token file can be read by other users. Run: chmod 600 " + credentialsPath
-      : ""
-    if (seen[credentialsPath] !== fileSignatures[credentialsPath]) {
-      if (!token) noCredentials("no token file at " + credentialsPath)
-      else if (!token.regular) noCredentials(credentialsPath + " is not a regular file")
-      else if (token.size > Files.MAX_TOKEN_BYTES) noCredentials(credentialsPath
-        + " is larger than " + Files.MAX_TOKEN_BYTES + " bytes, so it is not read")
-      else if (!readFile(tokenRead, credentialsPath, Files.MAX_TOKEN_BYTES))
-        seen[credentialsPath] = fileSignatures[credentialsPath]
-    }
-
-    var ca = stats[defaultCaPath] || null
-    var caPresent = !!ca && ca.regular && ca.size > 0
-    if (seen[defaultCaPath] !== fileSignatures[defaultCaPath]) {
-      defaultCaPresent = caPresent
-      // Copying the CA in fixes a panel showing the certificate steps without a
-      // restart: the next request goes out verified against it.
-      if (caPresent) refresh()
-    }
-
-    if (seen[addressStorePath] !== fileSignatures[addressStorePath]
-        && !readStore(stats[addressStorePath] || null, addressRead, addressStorePath, "resolvedAddresses"))
-      seen[addressStorePath] = fileSignatures[addressStorePath]
-    if (seen[webPageStorePath] !== fileSignatures[webPageStorePath]
-        && !readStore(stats[webPageStorePath] || null, webPageRead, webPageStorePath, "webPages"))
-      seen[webPageStorePath] = fileSignatures[webPageStorePath]
-    if (seen[wakeStorePath] !== fileSignatures[wakeStorePath]
-        && !readStore(stats[wakeStorePath] || null, wakeRead, wakeStorePath, "wakeStore"))
-      seen[wakeStorePath] = fileSignatures[wakeStorePath]
-
-    fileSignatures = seen
-  }
-
-  function noCredentials(reason) {
-    credentialsLoaded = true
-    token = ""
-    // The host goes too. It came out of a file that is no longer usable, and
-    // leaving it behind made the setup panel report a host it could no longer
-    // justify, with a tick next to it.
-    credentialHost = ""
-    credentialError = reason
-  }
-
-  // Absence is the normal state for a store until the first console helper
-  // writes to it: nothing to report, just nothing stored yet. An oversized one
-  // is treated the same way rather than read. Returns false only when a read
-  // was needed and could not start yet.
-  function readStore(st, reader, path, property) {
-    if (!st || !st.regular || st.size > Files.MAX_STORE_BYTES) {
-      root[property] = ({})
-      return true
-    }
-    return readFile(reader, path, Files.MAX_STORE_BYTES)
-  }
-
-  // A read still running is left to finish, and the caller keeps the old
-  // signature so the next poll asks again.
-  function readFile(reader, path, max) {
-    if (reader.running) return false
-    reader.max = max
-    reader.command = Files.boundedRead(path, max)
-    reader.running = true
-    return true
-  }
-
-  Process {
-    id: tokenRead
-    property int max: 0
-    stdout: StdioCollector { id: tokenReadOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      var text = String(tokenReadOut.text || "")
-      if (exitCode !== 0) root.noCredentials("cannot read " + root.credentialsPath)
-      // Grew between the check and the read.
-      else if (Files.utf8Length(text) > max) root.noCredentials(root.credentialsPath
-        + " is larger than " + max + " bytes, so it is not read")
-      else root.applyCredentials(text)
-    }
-  }
-
-  Process {
-    id: addressRead
-    property int max: 0
-    stdout: StdioCollector { id: addressReadOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      var text = String(addressReadOut.text || "")
-      root.resolvedAddresses = exitCode === 0 && Files.utf8Length(text) <= max
-        ? Console.parseAddressStore(text) : ({})
-    }
-  }
-
-  Process {
-    id: webPageRead
-    property int max: 0
-    stdout: StdioCollector { id: webPageReadOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      var text = String(webPageReadOut.text || "")
-      root.webPages = exitCode === 0 && Files.utf8Length(text) <= max
-        ? Console.parseAddressStore(text) : ({})
-    }
-  }
-
-  function applyCredentials(text) {
-    var parsed = Files.parseCredentials(text)
-    var changed = parsed.token !== root.token
-    root.credentialsLoaded = true
-    root.token = parsed.token
-    root.credentialHost = parsed.host
-    root.credentialError = parsed.error !== "" ? parsed.error
-      : (parsed.token === "" ? "no token found in " + root.credentialsPath : "")
-    if (root.credentialError === "" && root.lastError.indexOf("token") >= 0) root.lastError = ""
-    // The watcher is the only thing that knows a usable token has arrived, so
-    // it owns restarting the work that was waiting on one.
-    if (changed) root.power.forget()
-    if (changed && parsed.token !== "") Qt.callLater(function() { root.refresh() })
-  }
-
   // ------------------------------------------------------------- fetching
 
   Request { id: clusterReq; service: root }
   Request { id: statusReq; service: root }
   Request { id: configReq; service: root }
   Request { id: agentReq; service: root }
-
-  Process {
-    id: wakeRead
-    property int max: 0
-    stdout: StdioCollector { id: wakeReadOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      var text = String(wakeReadOut.text || "")
-      root.wakeStore = exitCode === 0 && Files.utf8Length(text) <= max
-        ? Wake.parseWakeStore(text) : ({})
-    }
-  }
 
   // Uniform completion handling. `label` names the endpoint in any error the
   // panel surfaces; `assign` receives the unwrapped `data`.
