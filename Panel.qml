@@ -730,6 +730,7 @@ Panel {
   Service {
     id: pve
     settings: root.settings
+    viewing: root.opened
   }
 
   IpcHandler {

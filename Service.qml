@@ -150,6 +150,10 @@ Item {
     root.stopWaking("")
   }
 
+  // Whether the panel is open. The bar icon needs only the cluster-wide poll;
+  // a guest's or node's own figures are asked for while someone can see them.
+  property bool viewing: true
+
   // A node is selected through the same key channel as a guest, namespaced
   // with a "node/" prefix so the two can never collide.
   readonly property var selectedNode: {
@@ -1078,6 +1082,7 @@ Item {
   // Whichever of the two is open. Only one can be selected at a time, so they
   // share the single request slot.
   function refreshSelectedStatus() {
+    if (!viewing) return
     if (selectedNode) refreshNodeStatus()
     else refreshGuestStatus()
     refreshSelectedPermission()
