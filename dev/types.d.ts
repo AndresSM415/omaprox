@@ -165,6 +165,25 @@ interface Row {
   index?: number
 }
 
+/** One setting of the panel's settings page (settings/settings.mjs). */
+interface Setting {
+  key: string
+  label: string
+  help: string
+  /** pick: one of options. switch: on or off. text: a name to type. */
+  kind: string
+  fallback: any
+  options?: (string | number)[]
+  /** What the options are called, when not by their value and unit. */
+  names?: Record<string, string>
+  unit?: string
+  min?: number
+  max?: number
+  /** Shown for a name left empty, and whether one may hold spaces. */
+  empty?: string
+  spaces?: boolean
+}
+
 /** Rows under one section title, before flatten() merges the groups. */
 interface RowGroup {
   title: string

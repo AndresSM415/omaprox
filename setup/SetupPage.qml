@@ -30,6 +30,8 @@ Item {
     anchors.rightMargin: Style.space(8)
     spacing: Style.space(12)
 
+    Tabs { panel: page.panel }
+
     // What the files say is wrong, when it is more than not being there yet.
     Words {
       panel: page.panel

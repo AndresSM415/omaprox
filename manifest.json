@@ -30,6 +30,7 @@
       "credentialsPath": "",
       "refreshIntervalSec": 10,
       "caCert": "",
+      "leftClick": "Session",
       "nodeSshUser": "root",
       "guestSshUser": "root",
       "rdpUser": "",
@@ -73,6 +74,17 @@
         "label": "CA certificate",
         "description": "PEM file for the CA that signed the Proxmox certificate. Leave empty to use pve-root-ca.pem next to the token file when it is there (the stock Proxmox CA, copied from /etc/pve), or the system's trusted CAs otherwise. The certificate is always verified.",
         "defaultValue": ""
+      },
+      {
+        "key": "leftClick",
+        "type": "enum",
+        "label": "Left click on a guest",
+        "description": "What a left click on a running guest does: open SSH, its console or its remote desktop (Session), or show its page (Page). A right click does the other.",
+        "options": [
+          "Session",
+          "Page"
+        ],
+        "defaultValue": "Session"
       },
       {
         "key": "nodeSshUser",

@@ -128,7 +128,8 @@ Item {
     cursorShape: Qt.PointingHandCursor
     readonly property bool pointed: containsMouse && entry.panel.pointerActive
     onPointedChanged: if (pointed) entry.panel.setCursor(entry.rowIndex)
-    // Left is a session on the guest, right is its page. A guest that is not
+    // Left is a session on the guest and right is its page, or the other way
+    // around when the leftClick setting says so. A guest that is not
     // running has only a page. While the row is asking something, a click on it
     // takes the question away and does no more: the answers have buttons.
     acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -136,7 +137,7 @@ Item {
       var asking = entry.confirming
       entry.panel.setCursor(entry.rowIndex)
       if (asking) Pve.power.cancel()
-      else if (mouse.button === Qt.LeftButton && entry.hasConsole && entry.guest) entry.panel.openSession(entry.guest)
+      else if ((mouse.button === Qt.LeftButton) === Pve.clickOpensSession && entry.hasConsole && entry.guest) entry.panel.openSession(entry.guest)
       else entry.panel.openCursorRow()
     }
   }

@@ -16,6 +16,8 @@ import "."
 import "cluster"
 import "console"
 import "power"
+import "settings"
+import "settings/settings.mjs" as Settings
 import "setup"
 import "ui"
 
@@ -28,6 +30,7 @@ Panel {
   // --- theme ---------------------------------------------------------------
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  readonly property color accent: Commons.Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property color faint: Qt.darker(foreground, 2.2)
   readonly property color track: Util.alpha(foreground, 0.14)
@@ -225,7 +228,66 @@ Panel {
   onInSetupChanged: if (!inSetup) takeKeys()
 
   function setupRows() {
-    return [{ kind: "setup", key: "setup", selectable: false, section: "", sectionTitle: "", index: 0 }]
+    var kind = inSettings ? "settings" : "setup"
+    return [{ kind: kind, key: kind, selectable: false, section: "", sectionTitle: "", index: 0 }]
+  }
+
+  readonly property bool inSettings: inSetup && Pve.configured && Pve.setup.tab === "settings"
+
+  function setupTab(name) {
+    Pve.setup.say("", false)
+    Pve.setup.field = ""
+    Pve.setup.tab = name
+    if (name === "settings" && Pve.setup.settingKey === "") Pve.setup.settingKey = Settings.ALL[0].key
+    takeKeys()
+  }
+
+  function settingHere() {
+    for (var i = 0; i < Settings.ALL.length; i++) if (Settings.ALL[i].key === Pve.setup.settingKey) return Settings.ALL[i]
+    return Settings.ALL[0]
+  }
+
+  function settingHelp() { return settingHere().help }
+
+  function moveSetting(by) {
+    var at = Math.max(0, Math.min(Settings.ALL.length - 1, Settings.ALL.indexOf(settingHere()) + by))
+    pointerActive = false
+    Pve.setup.say("", false)
+    Pve.setup.settingKey = Settings.ALL[at].key
+  }
+
+  // Left and right: the value before or after this one.
+  function turnSetting(by) {
+    var def = settingHere(), now = Settings.current(def, Pve.settings)
+    if (def.kind !== "text") saveSetting(def, Settings.neighbour(def, now, by))
+  }
+
+  // Enter: flips a switch, goes on to the next value and round again, and
+  // starts or finishes typing a name.
+  function settingEnter() {
+    var def = settingHere(), now = Settings.current(def, Pve.settings)
+    if (def.kind === "switch") { saveSetting(def, !now); return }
+    if (def.kind === "pick") {
+      var next = Settings.neighbour(def, now, 1)
+      saveSetting(def, String(next) !== String(now) ? next : Settings.neighbour(def, now, -99))
+      return
+    }
+    if (Pve.setup.field !== def.key) { Pve.setup.say("", false); Pve.setup.draft = String(now); Pve.setup.field = def.key; return }
+    var problem = Settings.textProblem(def, Pve.setup.draft)
+    if (problem !== "") { Pve.setup.say(problem, true); return }
+    saveSetting(def, Pve.setup.draft)
+    setupField("")
+  }
+
+  // Through the shell, which owns shell.json: it writes the whole entry, so
+  // everything else that is in it goes along.
+  function saveSetting(def, value) {
+    if (String(value) === String(Settings.current(def, Pve.settings))) { Pve.setup.say("", false); return }
+    var shell = bar ? bar.shell : null
+    if (!shell || typeof shell.updateEntryInline !== "function") { Pve.setup.say("The shell did not take the change", true); return }
+    shell.updateEntryInline(moduleName, Settings.changed(Pve.settings, def, value))
+    Pve.setup.say("Saved", false)
+    Qt.callLater(Pve.refresh)
   }
 
   // Which field of the form takes the keys, "" for none: then the page does.
@@ -317,6 +379,7 @@ Panel {
 
   readonly property string heroMeta: {
     if (!Pve.credentialsLoaded) return "Reading the token file"
+    if (inSettings) return "How Omaprox behaves"
     if (inSetup) return !Pve.configured ? "Connect your Proxmox" : Pve.setup.onlyCa ? "Trust its certificate" : Pve.setup.replacing ? "Connect to another" : "What the token may do"
     if (filtering || filter !== "")
       return (matchCount === 0 ? "no matches" : matchCount + " matching")
@@ -1012,6 +1075,7 @@ Panel {
           // A readout has no cursor to move, but left is still how you get out
           // of one — it is the drill-down axis rather than cursor movement, and
           // swallowing the whole signal took `h`'s arrow twin with it.
+          if (root.inSettings) { if (dy !== 0) root.moveSetting(dy); else root.turnSetting(dx); return }
           if (root.inSetup) { if (dx !== 0) root.setupKey(dx > 0 ? "2" : "1"); return }
           if (!root.cursorMeaningful) {
             if (dx < 0) root.goBack()
@@ -1023,6 +1087,7 @@ Panel {
         onActivateRequested: {
           // The guest view has no cursor, but a question can still be waiting.
           if (root.enterAnswers()) return
+          if (root.inSettings) { root.settingEnter(); return }
           if (root.inSetup) { root.setupKey("enter"); return }
           if (root.cursorActive) root.activateCursor()
         }
@@ -1034,12 +1099,14 @@ Panel {
           if (!root.goBack()) root.close()
         }
         onTabRequested: function(direction) {
-          if (root.inSetup && Pve.setup.connecting) root.setupField("address")
+          if (Pve.setup.editing && Pve.configured && !Pve.setup.replacing) root.setupTab(root.inSettings ? "connection" : "settings")
+          else if (root.inSetup && Pve.setup.connecting) root.setupField("address")
           else root.switchPanel(direction)
         }
         // `x` and Delete come here and not to onTextKey: no answer either.
         onDeleteRequested: Pve.power.cancel()
         onTextKey: function(t) {
+          if (root.inSettings) return
           if (root.inSetup) { root.setupKey(t); return }
           // Only what is on screen can be answered, and any key that is not an
           // answer closes the question and does nothing else: words meant for
@@ -1221,9 +1288,10 @@ Panel {
           // line with its meaning on the next ("p" / "pin").
           text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
           readonly property string hints: {
+            if (root.inSettings) return Pve.setup.field !== "" ? "⏎ save   esc cancel" : "tab connection   j/k move   h/l change   ⏎ next / type   esc back"
             if (root.inSetup) {
               if (Pve.setup.field !== "") return "tab next   ctrl+v paste   ⏎ connect   esc done typing"
-              return (Pve.setup.onlyCa ? "" : "1/2 choose   ") + "c copy" + (Pve.setup.connecting ? "   v paste   a address   t token   ⏎ connect" : "   ⏎ check   n start over")
+              return (Pve.setup.onlyCa ? "" : "1/2 choose   ") + "c copy" + (Pve.setup.connecting ? "   v paste   a address   t token   ⏎ connect" : "   ⏎ check   n start over   tab settings")
                 + (Pve.setup.editing ? "   esc back" : "   esc close")
             }
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
@@ -1328,7 +1396,7 @@ Panel {
               CursorSurface {
                 width: parent.width
                 height: rowLoader.implicitHeight
-                hasCursor: root.cursorActive && root.cursorIndex === rowItem.index && rowItem.rowData.kind !== "setup"
+                hasCursor: root.cursorActive && root.cursorIndex === rowItem.index && rowItem.rowData.kind !== "setup" && rowItem.rowData.kind !== "settings"
                 // Link rows stay painted as selected: a permanent affordance
                 // that the row is actionable, independent of the cursor.
                 current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy || rowItem.rowData.setup))
@@ -1345,6 +1413,7 @@ Panel {
                     case "power": return powerComponent
                     case "setup": return setupComponent
                     case "open": return openComponent
+                    case "settings": return settingsComponent
                     }
                     return noteComponent
                   }
@@ -1387,4 +1456,5 @@ Panel {
   Component { id: powerComponent; PowerRow { panel: root } }
   Component { id: setupComponent; SetupPage { panel: root } }
   Component { id: openComponent; OpenRow { panel: root } }
+  Component { id: settingsComponent; SettingsPage { panel: root } }
 }

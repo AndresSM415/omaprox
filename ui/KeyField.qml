@@ -20,6 +20,8 @@ BorderSurface {
   property bool active: false
   property bool good: false
   property int max: 253
+  // Whether a space is part of it. Never in an address or a token.
+  property bool spaces: false
 
   signal chosen()
   signal edited(string text)
@@ -53,7 +55,7 @@ BorderSurface {
     }
     else if ((event.key === Qt.Key_V && event.modifiers === Qt.ControlModifier)
         || (event.key === Qt.Key_Insert && event.modifiers === Qt.ShiftModifier)) entry.pasted()
-    else if (plain && event.text.length === 1 && event.text > " " && event.text <= "~" && (entry.picked || entry.value.length < entry.max)) {
+    else if (plain && event.text.length === 1 && event.text >= (entry.spaces ? " " : "!") && event.text <= "~" && (entry.picked || entry.value.length < entry.max)) {
       entry.edited((entry.picked ? "" : entry.value) + event.text)
       entry.picked = false
     }
@@ -65,7 +67,7 @@ BorderSurface {
     anchors.left: parent.left
     anchors.leftMargin: Style.spacing.controlPaddingX + Border.left(entry.spec)
     anchors.verticalCenter: parent.verticalCenter
-    width: Style.space(76)
+    width: entry.label === "" ? 0 : Style.space(76)
     text: (entry.good ? "✓ " : "") + entry.label
     color: entry.good ? entry.panel.foreground : entry.panel.dim
     font.family: entry.panel.fontFamily

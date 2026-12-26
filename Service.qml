@@ -212,6 +212,10 @@ Item {
   readonly property bool showTemplates: boolSetting("showTemplates", false)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
+  // What the agents said goes when they are not to be asked any more.
+  onUseAgentAddressesChanged: { root.agentAddresses = ({}); root._agentAskedAt = ({}) }
+  // What a left click on a running guest does; a right click does the other.
+  readonly property bool clickOpensSession: String(setting("leftClick", "Session")) !== "Page"
   // The certificate is always verified (see Transport.curlConfig). A stock Proxmox
   // signs it with the cluster's own CA, so the usual fix is to copy that CA
   // next to the token file once; it is picked up from there without a setting.

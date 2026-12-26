@@ -22,6 +22,12 @@ Item {
 
   // Opened by hand while already connected.
   property bool editing: false
+  // Which half of the page: "connection", or "settings" (settings/).
+  property string tab: "connection"
+  // On the settings: the one the cursor is on, and a name being typed.
+  property string settingKey: ""
+  property string draft: ""
+
   // Entering a connection, as opposed to changing what the saved token may do.
   property bool replacing: false
   readonly property bool connecting: !service.configured || replacing
@@ -69,6 +75,8 @@ Item {
   function open(anew) {
     setup.editing = true
     setup.begun = false
+    setup.tab = "connection"
+    setup.settingKey = ""
     setup.replacing = !!anew
     setup.onlyCa = false
     setup.field = ""

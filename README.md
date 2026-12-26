@@ -150,7 +150,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `/` | search by name, vmid, node or OS |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
 | `r` | refresh now |
-| `e` | setup: what the token may do, or another Proxmox |
+| `e` | setup: what the token may do, another Proxmox, and the settings |
 | `Tab` | move to the next bar panel |
 
 The panel keeps polling on its own schedule while it is open. Rows update in
@@ -159,8 +159,9 @@ and `r` still refreshes on demand when a poll is too far away.
 
 Mouse: on the bar icon, left click toggles the panel, right click refreshes and
 middle click opens the web UI. In the panel, a left click on a running guest
-opens SSH, its console or its remote desktop, and a right click opens its page. A
-stopped guest and a node open their page either way.
+opens SSH, its console or its remote desktop, and a right click opens its page;
+the settings can swap the two. A stopped guest and a node open their page either
+way.
 
 **Pin:** press `p` or the pin button at the top of the panel and it stays put —
 outside clicks and a final `esc` are ignored until you unpin, close it from the
@@ -396,8 +397,11 @@ Placement:
 omarchy bar move io.github.andressm415.omaprox --section right
 ```
 
-Everything else lives in the widget's entry in
-`~/.config/omarchy/shell.json`, which hot-reloads on save:
+The settings people change are in the panel: press `e`, then Tab. A change is
+saved as you make it.
+
+They live in the widget's entry in `~/.config/omarchy/shell.json`, together with
+the few that are only there. It hot-reloads on save:
 
 ```jsonc
 { "id": "io.github.andressm415.omaprox", "host": "pve01.lan", "refreshIntervalSec": 10 }
@@ -409,6 +413,7 @@ Everything else lives in the widget's entry in
 | `credentialsPath` | `~/.config/omaprox/token` | where the token file lives |
 | `refreshIntervalSec` | 10 | how often the overview refreshes; once for all monitors, and not while the screen is locked |
 | `caCert` | `pve-root-ca.pem` beside the token, if present | PEM for the CA that signed the Proxmox certificate; without one, the system's CAs. The certificate is always verified |
+| `leftClick` | `Session` | what a left click on a running guest does: `Session` opens SSH, its console or its remote desktop, `Page` shows its page. A right click does the other |
 | `nodeSshUser` | `root` | user for the container console, which lands on the node |
 | `guestSshUser` | `root` | user for the Linux VM console, which lands on the guest |
 | `rdpUser` | — | the Windows username to offer when none is saved yet. No password setting exists by design |

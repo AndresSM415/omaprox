@@ -328,6 +328,7 @@ console/        commands and web pages, Consoles.qml (Pve.consoles)
 search/         the filter
 setup/          connecting: the commands, reading back what they print, the page
                 and its pieces, Setup.qml (Pve.setup)
+settings/       the settings with a place in the panel, and their page
 ui/             rows and marks that belong to no one feature
 bin/            the helpers that ask in a terminal or send the wake-up signal
 dev/            checks and tests; nothing in it ships
