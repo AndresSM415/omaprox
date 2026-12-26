@@ -3,7 +3,7 @@
 // arrive without them, whatever the caller passed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -266,4 +266,54 @@ test("omaprox-ssh: ports and IPv6 addresses reach ssh the way it takes them", ()
 test("omaprox-ssh: a test connection forwards nothing", () => {
   const first = ssh("10.0.0.5", "Permission denied (password).").calls[0];
   for (const flag of ["-a", "-x", "ClearAllForwardings=yes", "BatchMode=yes", "StrictHostKeyChecking=yes"]) assert.ok(first.includes(flag), flag + " in: " + first);
+});
+
+test("omaprox-rdp: a password keeps the spaces at its ends", () => {
+  const { dir, env } = rdpSandbox();
+  const out = rdp(env, 'VMID=""; ask "" "" >/dev/null 2>&1 <<<$\'\\nbob\\n  pass word  \\n\\n\'; printf "[%s][%s]" "$USERNAME" "$PASSWORD"');
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(out.stdout, "[bob][  pass word  ]", out.stderr);
+});
+
+test("omaprox-rdp: an IPv6 address is one address, and is dialled whole", () => {
+  const { dir, env } = rdpSandbox();
+  const settled = (address) => spawnSync("bash", ["-c", 'source <(sed -n "1,/^# -* no terminal$/p" "$1") -- "$2" label\n'.replace("\\n", "\n")
+    + 'timeout() { printf " dials %s" "${@: -1}"; }; printf "%s" "$ADDRESS"; reachable', "_", root + "bin/omaprox-rdp", address], { env, encoding: "utf8", timeout: 10000 }).stdout;
+  assert.equal(settled("fd00::5"), "[fd00::5] dials /dev/tcp/fd00::5/3389");
+  assert.equal(settled("[fd00::5]"), "[fd00::5] dials /dev/tcp/fd00::5/3389");
+  assert.equal(settled("[fd00::5]:3390"), "[fd00::5]:3390 dials /dev/tcp/fd00::5/3390");
+  assert.equal(settled("win.lan:3390"), "win.lan:3390 dials /dev/tcp/win.lan/3390");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("omaprox-forget clears an IPv6 address under the name omaprox-rdp gave it", () => {
+  const { dir, env } = sandbox();
+  const pins = join(env.XDG_CONFIG_HOME, "omaprox/rdp-certs");
+  mkdirSync(join(env.XDG_CONFIG_HOME, "omaprox"), { recursive: true });
+  writeFileSync(pins, `[fd00::5] = ${PIN}\n10.0.0.5 = ${PIN}\n`);
+  writeFileSync(join(dir, "secret-tool"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+  env.PATH = dir + ":" + env.PATH;
+  spawnSync("bash", [root + "bin/omaprox-forget", "105", "fd00::5"], { env, timeout: 10000 });
+  assert.equal(readFileSync(pins, "utf8"), `10.0.0.5 = ${PIN}\n`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("omaprox-rdp: Ctrl-C while connecting ends the connection and leaves nothing behind", async () => {
+  const { dir, env } = rdpSandbox();
+  env.FAKE_MODE = "quiet";
+  const script = 'source <(sed -n "1,/^# -* no terminal$/p" "$1") -- 127.0.0.1:3389 label\n'
+    + 'reachable() { return 0; }\nFREERDP_SYSTEM_POLICY=("$FAKE_DIR/certificates.json")\n' + LAUNCH;
+  // detached: a process group of its own, which is what a terminal's Ctrl-C goes to.
+  const child = spawn("bash", ["-c", script, "_", root + "bin/omaprox-rdp"], { env, detached: true, stdio: "ignore" });
+  const ended = new Promise((resolve) => child.on("close", resolve));
+  const until = async (check) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); };
+  await until(() => existsSync(join(dir, "stdin")) && readFileSync(join(dir, "stdin"), "utf8") !== "");
+  const session = Number(readFileSync(join(dir, "pid"), "utf8"));
+  process.kill(-child.pid, "SIGINT");
+  assert.equal(await ended, 130);
+  const alive = () => { try { process.kill(session, 0); return true; } catch { return false; } };
+  await until(() => !alive());
+  assert.equal(alive(), false, "FreeRDP is gone");
+  assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("omaprox-rdp.")), []);
+  rmSync(dir, { recursive: true, force: true });
 });

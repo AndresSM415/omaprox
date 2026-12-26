@@ -172,6 +172,14 @@ valid_address() {
   return 1
 }
 
+# An IPv6 address always goes by its bracketed form here. Without the brackets
+# its last group reads as a port, to reachable() below and to FreeRDP alike.
+# bin/omaprox-forget writes it the same way, since this is what the saved
+# password and the certificate are filed under.
+bracket_v6() {
+  if [[ $1 =~ $ADDR_V6_RE && $1 == *:*:* ]]; then printf '[%s]' "$1"; else printf '%s' "$1"; fi
+}
+
 # Fill in from the store before anything else runs, so a vmid that has already
 # been resolved once behaves exactly like an address the panel knew outright —
 # including staying silent through the no-terminal path below.
@@ -182,6 +190,7 @@ if [[ -n $ADDRESS ]] && ! valid_address "$ADDRESS"; then
   echo "omaprox-rdp: ignoring $(printf '%q' "$ADDRESS"): not a hostname or IP address" >&2
   ADDRESS=""
 fi
+ADDRESS=$(bracket_v6 "$ADDRESS")
 
 # The certificate you confirmed for each address: `address = sha256 fingerprint`.
 PINS_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/rdp-certs
@@ -439,12 +448,16 @@ probe_fingerprint() {
   envlines=$(freerdp_env); rc=$?
   ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
   log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
+  # This runs in a subshell of its own, so these go when it does.
+  trap 'rm -f -- "$log"; exit 130' INT TERM HUP
   local -a certopts trustenv
   mapfile -t certopts < <(cert_args "")
   mapfile -t trustenv <<<"$envlines"
-  setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
+  # In the background and waited for, so that Ctrl-C is acted on at once.
+  { setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
     /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
-    /auth-pkg-list:none,ntlm +auth-only </dev/null 2>&1 | capped_log "$log"
+    /auth-pkg-list:none,ntlm +auth-only </dev/null 2>&1 | capped_log "$log"; } &
+  wait "$!"
   fp=$(grep -oE "$FINGERPRINT_RE" "$log" | head -1)
   rm -f "$log"
   fp=${fp##* }
@@ -497,6 +510,18 @@ confirm_fingerprint() {
 # hangs there. Connecting once and reading the outcome as it happens costs
 # nothing and keeps the session instant.
 #
+# Ctrl-C, or closing the terminal, while it is still being watched means "do not
+# connect": abandon() ends the connection as well as this script. Once there is
+# a verdict the session is on its own, and outlives both.
+WATCHED=""
+SCRATCH=()
+abandon() {
+  # The session leads a process group of its own (setsid): all of it goes.
+  [[ -n $WATCHED ]] && kill -- "-$WATCHED" 2>/dev/null
+  rm -f -- "${SCRATCH[@]}"
+  echo
+  exit 130
+}
 launch_watched() {
   reachable || return 2
 
@@ -510,6 +535,8 @@ launch_watched() {
   local log args_file waited=0
   log=$(mktemp "$tmpbase/omaprox-rdp.log.XXXXXX") || return 2
   args_file=$(mktemp "$tmpbase/omaprox-rdp.args.XXXXXX") || { rm -f "$log"; return 2; }
+  SCRATCH=("$log" "$args_file")
+  trap abandon INT TERM HUP
 
   # The args — password included — never touch a process command line. They are
   # written to a 0600 file by the shell builtin (no child process, so nothing
@@ -518,7 +545,7 @@ launch_watched() {
   # is open, so the secret spends as little time on disk as it takes FreeRDP to
   # consume it.
   # Not a refusal by the machine: 8, so that a saved password is not forgotten.
-  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 8; }
+  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 8; }
 
   # setsid so the session survives this script and the terminal that ran it.
   # The shell records FreeRDP's own pid, so a session refused at the handshake
@@ -531,7 +558,8 @@ launch_watched() {
   # with its own stdio on /dev/null, so a terminal or pipe that started this
   # script is not kept open by it.
   local pidfile
-  pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
+  pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 2; }
+  SCRATCH+=("$pidfile")
   local -a trustenv
   mapfile -t trustenv <<<"$envlines"
   setsid env "${trustenv[@]}" WLOG_FILTER=com.freerdp.core.rdp:DEBUG \
@@ -542,6 +570,7 @@ launch_watched() {
       echo $! >"$3"
       exec 3<&-
       wait' _ "$args_file" "$log" "$pidfile" </dev/null >/dev/null 2>&1 &
+  WATCHED=$!
 
   local pid="" verdict=7
   while ((waited < WATCH_STEPS)); do
@@ -570,6 +599,9 @@ launch_watched() {
     sleep 0.25
     ((waited++))
   done
+
+  trap - INT TERM HUP
+  WATCHED=""
 
   # Which of the account's problems it was, for the terminal to say.
   ACCOUNT_PROBLEM=""
@@ -620,7 +652,7 @@ ask() {
     valid_address "$reply" && break
     echo "  That is not a hostname or IP address. Try again, or Ctrl-C to give up."
   done
-  ADDRESS=$reply
+  ADDRESS=$(bracket_v6 "$reply")
   if [[ $ADDRESS != "$previous" ]]; then
     store_address "$ADDRESS"
     # The keyring entry is filed under the address, so the credentials just
@@ -638,7 +670,8 @@ ask() {
   else
     read -rp "  Username: " USERNAME
   fi
-  read -rsp "  Password: " PASSWORD
+  # No IFS: a space at either end of a password is part of it.
+  IFS= read -rsp "  Password: " PASSWORD
   echo
   # A local Windows account has no domain, which is the common case for a
   # workgroup PC, so blank is offered as the answer rather than demanded.

@@ -233,6 +233,7 @@ connect() {
 # forwards for a real session: no agent, no display, no ports.
 PROBE_ONLY=(-a -x -o ClearAllForwardings=yes -o PermitLocalCommand=no)
 PROBE_ERR=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-ssh.XXXXXX") || exit 1
+trap 'rm -f -- "$PROBE_ERR"' EXIT
 probe() {
   ssh "${PROBE_ONLY[@]}" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
     ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET" true 2>"$PROBE_ERR"

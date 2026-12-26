@@ -56,6 +56,8 @@ if [[ -n $ADDRESS ]] && ! { [[ $ADDRESS =~ $ADDR_NAME_RE ]] || [[ $ADDRESS =~ $A
     { [[ $ADDRESS =~ $ADDR_V6_RE ]] && [[ $ADDRESS == *:*:* ]]; }; }; then
   ADDRESS=""
 fi
+# bin/omaprox-rdp files what it saves for an IPv6 address under [address].
+[[ $ADDRESS =~ $ADDR_V6_RE && $ADDRESS == *:*:* ]] && ADDRESS="[$ADDRESS]"
 
 # Drop one key's line from one of the `key = value` stores — the vmid unless
 # another key is given. Returns 0 only when there was something there, so the
