@@ -107,4 +107,14 @@ Item {
       }
     }
   }
+
+  // The whole row opens the node's page, the way a guest's does.
+  MouseArea {
+    anchors.fill: parent
+    hoverEnabled: true
+    cursorShape: Qt.PointingHandCursor
+    readonly property bool pointed: containsMouse && nodeEntry.panel.pointerActive
+    onPointedChanged: if (pointed) nodeEntry.panel.setCursor(nodeEntry.rowIndex)
+    onClicked: { nodeEntry.panel.setCursor(nodeEntry.rowIndex); nodeEntry.panel.openCursorRow() }
+  }
 }

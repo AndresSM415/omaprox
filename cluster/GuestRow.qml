@@ -128,7 +128,7 @@ Item {
     cursorShape: Qt.PointingHandCursor
     readonly property bool pointed: containsMouse && entry.panel.pointerActive
     onPointedChanged: if (pointed) entry.panel.setCursor(entry.rowIndex)
-    onClicked: { entry.panel.setCursor(entry.rowIndex); entry.panel.activateCursor() }
+    onClicked: { entry.panel.setCursor(entry.rowIndex); entry.panel.openCursorRow() }
   }
 
   // Declared after the row-wide MouseArea so it wins the click: the row opens

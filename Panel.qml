@@ -575,24 +575,29 @@ Panel {
   }
 
   // A question is waiting: Enter answers it, whatever the cursor is on. Not
-  // one about a node, which takes every guest on it down: that needs a `y` or
-  // a click, and Enter does nothing until it is answered.
+  // one about a node, which takes every guest on it down: that needs a key that
+  // means it (`y`, or `s` again for a shutdown) or a click, and Enter does
+  // nothing until it is answered.
   function enterAnswers() {
     if (!Pve.power.question) return false
     if (Pve.power.question.view !== "node") Pve.power.confirm()
     return true
   }
 
-  // A second s answers the question the first one asked, for a guest. Not for a
-  // node, for the same reason as Enter above.
+  // A second s answers the question the first one asked.
   readonly property bool sAnswers: !!Pve.power.question && Pve.power.question.action === "shutdown"
-    && Pve.power.question.view !== "node"
 
   // Enter drills into a guest from a list, and opens the web UI once you are
   // already looking at one — at which point "in" has nowhere left to go and
   // the Proxmox UI is the thing you actually wanted.
   function activateCursor() {
-    if (enterAnswers()) return
+    if (!enterAnswers()) openCursorRow()
+  }
+
+  // What Enter does without a question, and all that a click on a row does. A
+  // click is aimed at the row, so it opens it and never answers for it: the
+  // question has buttons of its own.
+  function openCursorRow() {
     var row = cursorRow
     if (!row) return
     if (row.kind === "note") {
@@ -1168,7 +1173,7 @@ Panel {
             if (!Pve.configured) return "r retry   esc close"
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
             if (Pve.power.question)
-              return (Pve.power.question.view === "node" ? "y " : root.sAnswers ? "⏎/y/s " : "⏎/y ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   n/esc cancel"
+              return (Pve.power.question.view === "node" ? "y" : "⏎/y") + (root.sAnswers ? "/s " : " ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   n/esc cancel"
             // "web" rather than "web ui": with a page pinned to the guest this
             // key stops going to Proxmox, and a legend still promising the
             // Proxmox UI would be describing the behaviour it replaced.

@@ -140,8 +140,9 @@ The panel keeps polling on its own schedule while it is open. Rows update in
 place rather than rebuilding, so live figures never flicker or move the list —
 and `r` still refreshes on demand when a poll is too far away.
 
-Mouse: left click toggles the panel, right click refreshes, middle click
-opens the web UI.
+Mouse: on the bar icon, left click toggles the panel, right click refreshes and
+middle click opens the web UI. In the panel, a click on a guest or a node opens
+its page.
 
 **Pin:** press `p` or the pin button at the top of the panel and it stays put —
 outside clicks and a final `esc` are ignored until you unpin, close it from the
@@ -240,8 +241,8 @@ Two things worth knowing:
 ### The host itself
 
 The host's buttons are in its own view and nowhere else. The question says how
-many running guests go down with it, and is answered with `y` or the button;
-Enter does nothing there.
+many running guests go down with it, and is answered with `y`, a second `s` for
+a shut down, or the button; Enter does nothing there.
 
 Think before granting this one. A host that is shut down has no Proxmox left to
 ask, so it comes back by Wake-on-LAN, by whatever remote management it has, or
