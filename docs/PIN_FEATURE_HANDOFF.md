@@ -178,6 +178,6 @@ into a scratch window are enough and take a minute.
   lifecycle, IPC hatch, BarIconButton, KeyboardPanel host, pin guard + mask.
 - `Service.qml` — credentials/polling/console launchers, alarmMemo,
   smoothMeters/showRunningCount settings.
-- `Model.js` — pure row shaping; ALARM_CLEAR_BAND hysteresis; glyphFor
+- `views.mjs` and `cluster/` — pure row shaping; ALARM_CLEAR_BAND hysteresis; glyphFor
   (pin glyph ``, verified present in JetBrainsMono Nerd Font).
-- `Api.js` — URLs/curl config/parsers.
+- `core/` — URLs/curl config/parsers.

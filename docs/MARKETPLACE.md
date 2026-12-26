@@ -84,7 +84,7 @@ that does.
     cap alone isn't accepted as the bound. *Where:* `Cluster.lowest` in
     `Cluster.splitResources`.
   - **Local files:** polled with one `stat`, never watched or read whole.
-    *Where:* `Files.statCommand`/`Files.boundedRead` in `Service.qml`: the token
+    *Where:* `Files.statCommand`/`Files.boundedRead` in `core/LocalFiles.qml`: the token
     is read up to 4 KiB, a store up to 64 KiB, and the CA only checked to be
     there.
   - **Logs:** FreeRDP's output is capped at 64 KiB and the rest discarded
@@ -105,10 +105,10 @@ that does.
 - **Power actions** appear only when the token holds `VM.PowerMgmt` (guests) or
   `Sys.PowerMgmt` (a node), ask before stopping or pausing anything, and are
   never reachable over IPC.
-  - *Where:* `Service.askPermission` asks Proxmox about the exact guest or node before
-    every action and `Service.sendPower` runs only on its yes;
-    `Service.confirmPower` ignores an answer given within
-    `powerConfirmDelayMs`; `Power.powerUrl` builds URLs for the five endpoints in
+  - *Where:* `askPermission` in `power/PowerActions.qml` asks Proxmox about the exact guest or node before
+    every action and `send` runs only on its yes;
+    `confirm` ignores an answer given within
+    `confirmDelayMs`; `Power.powerUrl` builds URLs for the five endpoints in
     `Power.POWER_ENDPOINTS` alone, and `Power.nodePowerBody` knows two commands. A
     node's question is not answered by Enter (`Panel.enterAnswers`). The `IpcHandler` in `Panel.qml` has no power
     function.

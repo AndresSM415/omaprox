@@ -143,11 +143,9 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
 
 Things that cost time here, recorded so they do not cost it twice:
 
-- **Editing a `.js` file does not hot-reload.** Saving under
-  `~/.config/omarchy/plugins/` logs `Local plugin changed, reloading` and
-  reloads `.qml`, but an imported `.js` module keeps its old contents. Run
-  `omarchy restart shell` after touching `Api.js` or `Model.js`. A changed QML
-  *binding* can also need a restart before it re-evaluates.
+- **Nothing hot-reloads reliably.** Saving under `~/.config/omarchy/plugins/`
+  logs `Local plugin changed`, but the shell goes on running what it loaded
+  first. Run `omarchy restart shell` after every change.
 - **QML load failures are silent on screen.** The widget just does not appear.
   `quickshell list --all`, then `quickshell log -i <instance> -t 100`.
 - **The debug hatch is `omarchy-shell io.github.andressm415.omaprox diagnose`**,
@@ -209,25 +207,23 @@ CI runs the same on every push (`.github/workflows/checks.yml`). Everything
 lives in `dev/`: nothing there is part of the plugin or runs inside the shell,
 and the plugin itself is still the checkout, with nothing built.
 
-- **`npm run typecheck`** — TypeScript checks `Api.js` and `Model.js` in place,
-  strict, from their JSDoc annotations. The shapes they pass around (guests,
-  nodes, configs, rows) are declared once in `dev/types.d.ts`. Each file is
-  its own program because QML imports each on its own, and `lib` is ES2017,
-  roughly Qt's engine, so an API it lacks (`.flat()`) is an error.
-- **`npm run check:qml`** — every `Api.x` / `Model.x` the QML uses must exist,
-  and both files must parse as ES2017 scripts. The first is how the copy key
-  called a removed `Api.consoleAddress` unnoticed from 0.3.0 to 0.3.4; run it
-  against that tree (`node check-qml.mjs <dir>`) and it names the line. The
-  second is Qt's parser: object spread stops a file loading at all (measured
-  on 6.11 and 6.12), and `import`/`export` would make it a module.
+- **`npm run typecheck`** — TypeScript checks every module in place, strict,
+  from their JSDoc annotations. The shapes they pass around (guests, nodes,
+  configs, rows) are declared once in `dev/types.d.ts`. `lib` is ES2017, roughly
+  Qt's engine, so an API it lacks (`.flat()`) is an error.
+- **`npm run check:qml`** — every name the QML uses from a module, from the
+  shared service or from one of its features must exist. QML finds out only
+  when the line runs: the copy key called a removed function unnoticed from
+  0.3.0 to 0.3.4. Every module must also parse as ES2017, because object spread
+  stops a file loading at all (measured on Qt 6.11 and 6.12).
 - **`npm run check:sh`** — `bash -n` on the helpers in `bin/`.
-- **`npm test`** — `node --test` over `dev/test/`. `load.mjs` runs each file in
-  its own context, the way QML does.
+- **`npm test`** — `node --test` over `dev/test/`. The tests import the modules
+  as they ship.
 
-Why not TypeScript proper: QML cannot be TypeScript, so it would reach only
-these two files, and Omarchy's loader runs the repository as it is, so the
-compiled `.js` would have to be committed beside the `.ts` — what ships would
-not be what was reviewed. JSDoc plus `checkJs` gets the type checking without
+Why not TypeScript proper: QML cannot be TypeScript, so it would reach only the
+modules, and Omarchy's loader runs the repository as it is, so the compiled
+JavaScript would have to be committed beside the source — what ships would not
+be what was reviewed. JSDoc plus `checkJs` gets the type checking without
 either cost.
 
 ## Marketplace
@@ -251,16 +247,41 @@ Category: **System**. Tags: **Quickshell**, **Bar**, **System**.
 
 ## Layout
 
+By feature. A folder holds everything about it: its rows, its logic and its
+part of the service.
+
 ```
-manifest.json      id, kind, entry point, settings schema
-Panel.qml          bar icon, panel, cursor, row components
-Service.qml        credentials, polling, per-guest fetches, console launcher
-Api.js             URLs, curl config, response parsing, command templates
-Model.js           row shaping, formatting, health rules
-ProxmoxIcon.qml    the mark, drawn from primitives
-bin/omaprox-rdp keyring-backed credentials for Windows consoles
-bin/omaprox-ssh one-time SSH key setup so consoles stop asking
+manifest.json   id, kind, entry point, settings schema
+qmldir          names Service.qml as the singleton Pve
+Panel.qml       the bar icon and the panel: layout, keys, cursor
+Service.qml     what every feature shares: settings, the poll, the selection
+views.mjs       which rows the panel shows
+ProxmoxIcon.qml the mark, drawn from primitives
+
+core/           address, transport, files and format modules; Request.qml, one
+                request slot; LocalFiles.qml, the token file and the stores
+cluster/        the cluster-wide answer, health, the overview, a node's page
+guest/          a guest's config and its own page
+power/          permissions, the actions, PowerActions.qml (Pve.power), its row
+wake/           Wake-on-LAN, HostWake.qml (Pve.wake)
+console/        commands and web pages, Consoles.qml (Pve.consoles)
+search/         the filter
+ui/             rows and marks that belong to no one feature
+bin/            the helpers that ask in a terminal or send the wake-up signal
+dev/            checks and tests; nothing in it ships
 ```
+
+Rules that keep it that way:
+
+- **Modules are pure.** A `.mjs` file holds functions and constants, imports
+  other modules by name, and never touches QML or state.
+- **State lives in the service or in a feature of it.** A feature component is
+  given the `service` and reaches another feature through it
+  (`service.power.nodeSent`). The panel reaches all of it through `Pve`.
+- **A row is given its `panel`,** and takes colours, cursor and keys from there.
+  It never names something by an id outside its own file.
+- **No inline components that use each other.** An earlier split of `Panel.qml`
+  failed with `Inline components form a cycle!`; one file each does not.
 
 `qs.Ui` and `qs.Commons` are imported directly — `qs` is an engine-global import
 path, so a third-party plugin resolves them exactly as a first-party one does.
