@@ -16,20 +16,10 @@ other apps normally (especially typing).
 - **Done.** Pinned, the panel stays up; clicking another window focuses it and
   gives it the keyboard; clicking back on the card returns the keyboard to the
   panel and `j`/`k` work again.
-- **Gated.** Because of the issue below, the pin is only offered when
-  `Quickshell.screens.length <= 1`. On more than one output the button and the
-  `p` key are gone, and a panel that is pinned when a second monitor arrives
-  unpins itself. Shipping it half-working reads as a broken desktop rather than
-  a limited feature.
-- **Open:** on a multi-monitor setup, clicks on whichever monitor the panel is
-  *not* on would be swallowed while pinned. See "Remaining issue" below.
-
-  This is not laptop-versus-external. The bar runs on every output, so the
-  panel opens on whichever bar you clicked, and that output is the one that
-  works — verified in both directions on the same session.
-- **Upstream:** a `dismissable` property for `qs.Ui.KeyboardPanel` is written
-  and verified against a patched shell on this hardware; once it lands, drop
-  the gate and set `dismissable: !pinned` instead of the mask override.
+- **Several monitors: done on Omarchy 4.6 and later**, with the mouse only
+  while pinned. See "Other monitors" below. On an older shell the pin is still
+  offered on a single output only, and drops itself when a second one arrives:
+  shipping it half-working reads as a broken desktop, not a limited feature.
 
 ## What the problem actually was
 
@@ -101,36 +91,26 @@ The `c`/`h` check matters: those are panel keybindings, and their arriving in
 the other window is the proof that the panel is not merely *ignoring* keys but
 genuinely not receiving them.
 
-## Remaining issue: other monitors
+## Other monitors
 
 `KeyboardPanel` gives every *other* output a transparent full-screen twin whose
-only job is to catch a click there and dismiss:
+only job is to catch a click there and dismiss. While pinned, that `close()` is
+a no-op, but the click is still swallowed, so a window on the other output does
+not focus. The failing output is always the one the panel is not on. The twins
+have no `id` or alias reachable from the plugin, so the plugin cannot remove
+them itself.
 
-```qml
-Variants {
-  model: root.open ? Quickshell.screens : []
-  ...
-  MouseArea { anchors.fill: parent; onPressed: root.close() }
-}
-```
+Omarchy 4.6 added `KeyboardPanel.yielding`, meant for a panel waiting on a
+password manager. While it is true the twins are not created and the mask
+narrows to the card, which is what a pinned panel needs. `Panel.qml` sets it
+through a `Binding` while pinned on several monitors, and only when the running
+shell has it: naming a property an older shell lacks fails the whole widget.
 
-While pinned, that `close()` is correctly a no-op — but the click is still
-swallowed, so a window on the other output does not focus. Verified both ways
-on a two-monitor session: with the panel opened from the eDP-1 bar, clicks on
-DP-1 were swallowed; opened from the DP-1 bar, the twin moved to eDP-1 and the
-swallowing moved with it. The failing output is always the one the panel is not
-on.
-
-The twins are created inside the component with no `id` or alias reachable from
-the plugin, and they are gated only on `root.open`, which cannot be false while
-the card is visible. So this is **not fixable from the plugin**; it needs a
-change in `/usr/share/omarchy/shell/Ui/KeyboardPanel.qml`, which is
-package-owned and must not be edited locally.
-
-Suggested upstream shape: expose a `dismissable` property (default true) that
-gates both `dismissArea.enabled` and the `Variants` model, so an owner that has
-overridden `close()` into a no-op can say so and stop paying for dismissal it
-does not use. Worth filing against omarchy rather than working around.
+The cost is the keyboard. A yielding panel's `keyboardFocus` is `None`, so it
+gets no keys until it is unpinned. That is why it yields on several monitors
+only, and why the key legend changes while it does. omacom/omarchy#23862
+proposes an opt-in for keys while yielding, which would lift this. Our own
+omacom/omarchy#7808 (`dismissable`) predates `yielding` and overlaps it.
 
 Rejected workarounds, so they are not retried:
 

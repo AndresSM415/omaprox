@@ -59,20 +59,35 @@ Panel {
   // where it is until unpinned or explicitly closed from the bar icon.
   property bool pinned: false
 
-  // Pinning is only offered on a single-output session.
+  // Pinning on several monitors needs the panel to yield.
   //
   // The panel narrows its input region to the card while pinned, which hands
-  // the rest of *its own* screen back to the windows underneath. It cannot do
-  // the same for the other outputs: KeyboardPanel blankets each of them with a
-  // full-screen surface whose only job is to catch a click and dismiss, and
-  // those are created inside the component with nothing reachable from here.
-  // So on a second monitor a pinned panel silently eats every click, which is
-  // a worse thing to ship than not offering the button — a pin that half works
-  // reads as the desktop being broken, not as the pin being limited.
+  // the rest of *its own* screen back to the windows underneath. The other
+  // outputs are KeyboardPanel's: it blankets each with a full-screen surface
+  // whose only job is to catch a click and dismiss, and while pinned that
+  // swallows every click there. `yielding` (Omarchy 4.6) is what takes those
+  // surfaces away. It is looked for rather than named, because naming a
+  // property an older shell lacks stops the whole widget from loading; without
+  // it the pin is not offered on a second monitor, since a pin that half works
+  // reads as the desktop being broken.
   //
-  // Lifting this needs `dismissable` in qs.Ui.KeyboardPanel (patch submitted
-  // upstream); see docs/PIN_FEATURE_HANDOFF.md.
-  readonly property bool pinAvailable: Quickshell.screens.length <= 1
+  // A yielding panel gets no keyboard at all, so on several monitors a pinned
+  // panel is driven with the mouse. On one monitor it does not yield, and
+  // clicking the card still gives it the keys.
+  readonly property bool severalMonitors: Quickshell.screens.length > 1
+  readonly property bool panelCanYield: panel.yielding !== undefined
+  readonly property bool pinAvailable: !severalMonitors || panelCanYield
+  readonly property bool pinnedWithoutKeys: pinned && severalMonitors && panelCanYield
+
+  Binding {
+    target: panel
+    property: "yielding"
+    value: root.pinnedWithoutKeys
+    when: root.panelCanYield
+  }
+
+  // The filter line is fed by keys, so it cannot outlive them.
+  onPinnedWithoutKeysChanged: if (pinnedWithoutKeys && filtering) leaveSearch()
 
   // Last drawn level per meter key. Node rows render their meters through a
   // Repeater over `row.meters`, and that array is rebuilt on every poll, so
@@ -512,9 +527,9 @@ Panel {
     pinned = !pinned
   }
 
-  // Plugging in a second monitor while the panel is pinned would leave it
-  // holding every click on the new output, so the pin drops itself the moment
-  // it stops being something this can do correctly.
+  // On a shell whose panel cannot yield, plugging in a second monitor while
+  // pinned would leave the panel holding every click on the new output, so the
+  // pin drops itself the moment it stops being something this can do correctly.
   onPinAvailableChanged: if (!pinAvailable) pinned = false
 
   function copyCurrent() {
@@ -839,7 +854,8 @@ Panel {
             iconText: Model.glyphFor("pin")
             tooltipText: root.pinned
               ? "Unpin — outside clicks will dismiss"
-              : "Pin — keep the panel open"
+              : (root.severalMonitors ? "Pin — keep the panel open, mouse only"
+                : "Pin — keep the panel open")
             foreground: root.pinned ? root.foreground : root.dim
             hoverColor: root.foreground
             fontFamily: root.fontFamily
@@ -919,6 +935,8 @@ Panel {
         // line with its meaning on the next ("p" / "pin").
         text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
         readonly property string hints: {
+          // No key reaches a panel that yields, so none is promised.
+          if (root.pinnedWithoutKeys) return "pinned, mouse only   unpin to use the keys"
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           // "web" rather than "web ui": with a page pinned to the guest this

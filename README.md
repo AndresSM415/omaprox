@@ -130,12 +130,12 @@ While pinned, everything outside the card goes back to being other windows':
 click one and it focuses and takes the keyboard as usual, with the dashboard
 still on screen beside it. Click the card again to drive it with `j`/`k`.
 
-The pin is only offered on a single-monitor session, and the button and its key
-disappear when a second output is connected. The panel can hand back its own
-screen but not the others: the shell's panel component covers every other
-output with a full-screen surface whose only job is to catch a click and
-dismiss, and a pinned panel would swallow every click there. Lifting this needs
-a change in Omarchy's own `KeyboardPanel` — see `docs/PIN_FEATURE_HANDOFF.md`.
+**On several monitors** the pin needs Omarchy 4.6 or later, and a pinned panel
+is driven with the mouse only: every other window, on every monitor, takes
+clicks and keys as usual, and the panel's own keys come back when you unpin.
+The key legend says so while it applies. On an older Omarchy the pin is offered
+on a single monitor only, because the shell would swallow every click on the
+others. See `docs/PIN_FEATURE_HANDOFF.md`.
 
 **Status lights** use form and brightness rather than colour, so they read
 well in monochrome themes: filled = running, hollow ring = stopped, dimmed =
