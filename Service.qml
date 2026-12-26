@@ -99,7 +99,16 @@ Item {
     return out
   }
   readonly property int powerCount: Object.keys(powerGuests).length
-  // An action waiting for a yes: { key, action, name, view, since }, or null.
+  // Whether the token may power the open node: Sys.PowerMgmt on its own path,
+  // a separate grant from the guests'. Only ever Proxmox's exact answer, asked
+  // on every refresh while the node is open.
+  readonly property bool powerNode: !!(selectedNode && powerExact[selectedKey] && powerExact[selectedKey].allowed)
+  // The last action sent to a node, { key, action, uptime, at }, or null, and
+  // whether the open node is still going down from it (see Model.nodeGoing).
+  property var nodeSent: null
+  readonly property string nodeGoing: Model.nodeGoing(nodeSent, selectedNode, Date.now())
+  // An action waiting for a yes: { key, action, name, view, ask, since }, or
+  // null.
   property var powerConfirm: null
   // A yes that comes faster than this is the gesture that asked, a double
   // click or a key bounce, and not an answer to the question.
@@ -284,7 +293,9 @@ Item {
       nodesLeftOut: nodesLeftOut,
       emptyMessage: configured ? "No guests on this cluster" : "",
       powerGuests: powerGuests,
-      powerTask: powerTask
+      powerTask: powerTask,
+      powerNode: powerNode,
+      nodeGoing: nodeGoing
     }
   }
 
@@ -458,13 +469,13 @@ Item {
     stdout: StdioCollector { id: out; waitForEnd: true }
     stderr: StdioCollector { id: err; waitForEnd: true }
 
-    function send(url, onDone, method) {
+    function send(url, onDone, method, body) {
       if (req.running) return false
       // The last gate before the token leaves: whatever called this, nothing
       // goes to a host that is not plainly an HTTPS host.
       if (root.hostError !== "") return false
       req.handler = onDone
-      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert, method: method || "GET" })
+      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert, method: method || "GET", body: body || "" })
       req.command = Api.curlGet()
       req.stdinEnabled = true
       req.running = true
@@ -575,29 +586,42 @@ Item {
     })
   }
 
-  // Asks about one guest and records the answer. `done(allowed, reason)` runs
-  // only if the host and token are still the ones that asked.
-  function askPermission(request, guest, done) {
+  // What a power request is about: where Proxmox keeps its permissions, and
+  // the privilege it takes. A guest and the host under it need different ones.
+  function guestTarget(guest) {
+    return { key: Model.guestKey(guest), name: guest.name, node: guest.node, isNode: false, uptime: 0,
+             path: Api.guestPath(guest.vmid), priv: "VM.PowerMgmt" }
+  }
+
+  function nodeTarget(node) {
+    return { key: "node/" + node.name, name: node.name, node: node.name, isNode: true, uptime: node.uptime,
+             path: Api.nodePath(node.name), priv: "Sys.PowerMgmt" }
+  }
+
+  // Asks about one guest or node and records the answer. `done(allowed,
+  // reason)` runs only if the host and token are still the ones that asked.
+  function askPermission(request, target, done) {
     var session = powerSession
-    var key = Model.guestKey(guest)
-    return request.send(Api.permissionsUrl(host, guest.vmid), function(exitCode, text, errorText) {
+    var key = target.key
+    return request.send(Api.permissionsUrl(host, target.path), function(exitCode, text, errorText) {
       if (session !== root.powerSession) return
       if (exitCode !== 0) { done(false, root.curlFailure(exitCode, errorText)); return }
       var response = Api.parseResponse(text)
       if (!response.ok) { done(false, response.error); return }
-      var allowed = Api.holdsOnGuest(response.data, guest.vmid, "VM.PowerMgmt")
+      var allowed = Api.holdsAt(response.data, target.path, target.priv)
       var next = Object.assign({}, root.powerExact)
       next[key] = { allowed: allowed, at: Date.now() }
       root.powerExact = next
-      done(allowed, allowed ? "" : "the token may not power this guest")
+      done(allowed, allowed ? "" : "the token may not power this " + (target.isNode ? "host" : "guest"))
     })
   }
 
-  // The open guest is asked about on every poll, so a grant made or taken
-  // away in Proxmox shows within one refresh.
+  // The open guest or node is asked about on every poll, so a grant made or
+  // taken away in Proxmox shows within one refresh.
   function refreshSelectedPermission() {
-    if (!selectedGuest || exactReq.running || token === "" || host === "") return
-    askPermission(exactReq, selectedGuest, function() {})
+    if (exactReq.running || token === "" || host === "") return
+    if (selectedNode) askPermission(exactReq, nodeTarget(selectedNode), function() {})
+    else if (selectedGuest) askPermission(exactReq, guestTarget(selectedGuest), function() {})
   }
 
   // A new token, a new host or a rejected token: whatever was allowed before
@@ -610,6 +634,7 @@ Item {
     root.powerPermsAt = 0
     root.powerExact = ({})
     root.powerConfirm = null
+    root.nodeSent = null
     if (root.powerTask) {
       var task = root.powerTask
       taskTimer.stop()
@@ -652,17 +677,40 @@ Item {
     }
     if (Model.powerNeedsConfirm(action)) {
       root.powerConfirm = { key: Model.guestKey(guest), action: action, name: guest.name, view: view,
-                            since: Date.now() }
+                            ask: Model.powerWords(action).ask, since: Date.now() }
       return
     }
     root.powerConfirm = null
     runPower(guest, action)
   }
 
+  function nodeActions() {
+    return powerNode && nodeGoing === "" && !(powerTask && powerTask.key === selectedKey)
+      ? Model.nodePowerActions(selectedNode) : []
+  }
+
+  // The open node's own reboot and shut down. Both always ask.
+  function requestNodePower(action) {
+    var node = selectedNode
+    if (!node || nodeActions().indexOf(action) < 0) return
+    if (powerTask) {
+      flashStatus("Wait: " + powerTask.name + " is " + Model.powerWords(powerTask.action).doing)
+      return
+    }
+    root.powerConfirm = { key: selectedKey, action: action, name: node.name, view: "node",
+                          ask: Model.nodeQuestion(action, node, guests), since: Date.now() }
+  }
+
   function confirmPower() {
     var pending = powerConfirm
     if (!pending || Date.now() - pending.since < powerConfirmDelayMs) return
     root.powerConfirm = null
+    if (pending.view === "node") {
+      if (selectedNode && selectedKey === pending.key && nodeActions().indexOf(pending.action) >= 0)
+        startPower(nodeTarget(selectedNode), pending.action,
+          Api.nodePowerUrl(host, selectedNode.name, pending.action), Api.nodePowerBody(pending.action))
+      return
+    }
     var guest = guestByKey(pending.key)
     // Checked again: the guest may have changed state while the question sat.
     if (guest && powerActionsFor(guest, pending.view).indexOf(pending.action) >= 0)
@@ -674,22 +722,26 @@ Item {
   }
 
   function runPower(guest, action) {
-    var url = Api.powerUrl(host, guest.node, guest.type, guest.vmid, action)
+    startPower(guestTarget(guest), action,
+      Api.powerUrl(host, guest.node, guest.type, guest.vmid, action), "")
+  }
+
+  function startPower(target, action, url, body) {
     if (url === "" || askReq.running || powerReq.running || powerTask) return
-    var task = { key: Model.guestKey(guest), action: action, name: guest.name,
-                 node: guest.node, upid: "", startedMs: Date.now() }
+    var task = { key: target.key, action: action, name: target.name, node: target.node,
+                 isNode: target.isNode, uptime: target.uptime, upid: "", startedMs: Date.now() }
     root.powerTask = task
     // The list may have guessed, and a grant may have gone since: nothing is
-    // sent until Proxmox has said yes for this guest.
-    var asked = askPermission(askReq, guest, function(allowed, reason) {
+    // sent until Proxmox has said yes for this guest or node.
+    var asked = askPermission(askReq, target, function(allowed, reason) {
       if (root.powerTask !== task) return
-      if (allowed) root.sendPower(url, task)
+      if (allowed) root.sendPower(url, body, task)
       else root.finishPower(false, reason)
     })
     if (!asked) root.powerTask = null
   }
 
-  function sendPower(url, task) {
+  function sendPower(url, body, task) {
     var session = powerSession
     var sent = powerReq.send(url, function(exitCode, text, errorText) {
       if (session !== root.powerSession) return
@@ -702,6 +754,12 @@ Item {
         root.finishPower(false, response.error)
         return
       }
+      // A node goes down on its own, two seconds later, with no task to follow.
+      if (task.isNode) {
+        root.nodeSent = { key: task.key, action: task.action, uptime: task.uptime, at: Date.now() }
+        root.finishPower(true, "")
+        return
+      }
       var upid = response.data === undefined || response.data === null ? "" : String(response.data)
       if (upid === "") { root.finishPower(true, ""); return }
       if (!Api.validUpid(upid, task.node)) {
@@ -711,7 +769,7 @@ Item {
       root.powerTask = { key: task.key, action: task.action, name: task.name,
                          node: task.node, upid: upid, startedMs: task.startedMs }
       taskTimer.start()
-    }, "POST")
+    }, "POST", body)
     if (!sent) root.powerTask = null
   }
 
@@ -749,8 +807,9 @@ Item {
     taskTimer.stop()
     root.powerTask = null
     if (task) {
-      flashStatus(ok ? task.name + " " + Model.powerWords(task.action).done
-        : task.name + ": " + (message || "failed"))
+      flashStatus(!ok ? task.name + ": " + (message || "failed")
+        : task.isNode ? task.name + " is " + Model.powerWords(task.action).doing
+        : task.name + " " + Model.powerWords(task.action).done)
     }
     root.refresh()
     if (root.selectedKey !== "") root.refreshSelectedStatus()
@@ -879,10 +938,8 @@ Item {
   // share the single request slot.
   function refreshSelectedStatus() {
     if (selectedNode) refreshNodeStatus()
-    else {
-      refreshGuestStatus()
-      refreshSelectedPermission()
-    }
+    else refreshGuestStatus()
+    refreshSelectedPermission()
   }
 
   function refreshNodeStatus() {

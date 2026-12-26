@@ -96,8 +96,16 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   The full permission list leaves out paths where the token has nothing, so a
   guest closed off with NoAccess under a grant on `/vms` looks like one that
   inherits it. `?path=/vms/<vmid>` has Proxmox work it out
-  (`Api.holdsOnGuest`). The list decides which rows show buttons; only the
+  (`Api.holdsAt`). The list decides which rows show buttons; only the
   exact answer lets an action go.
+- **A node's power is kept apart from the guests'** (0.4.0). It takes
+  `Sys.PowerMgmt`, is offered only in the node's own view and only on
+  Proxmox's exact answer, and `POST /nodes/<node>/status` gets one of two fixed
+  bodies (`Api.NODE_COMMANDS`). Proxmox answers with nothing to follow and
+  acts two seconds later, so `Model.nodeGoing` goes by the uptime.
+- **A question goes when its view does** (0.4.0). One asked in a guest's view
+  used to survive opening a search, where Enter on a result would have
+  confirmed it unseen (`Panel.dropStalePowerQuestion`).
 - **Power answers belong to the host and token that sent them** (0.4.0). A
   new host or token, or a rejected one, moves `powerSession` on; the action,
   its task polling and the permissions fetch each drop an answer from an older

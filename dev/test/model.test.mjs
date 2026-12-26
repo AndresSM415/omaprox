@@ -255,3 +255,37 @@ test("guest view: a POWER row for allowed guests, resume while paused", () => {
   assert.equal(running.actions.length, 0);
   assert.equal(power({ powerGuests: {} }), undefined, "read-only: no POWER section");
 });
+
+test("node power: online nodes offer reboot and shut down, and the question counts the guests", () => {
+  const node = { name: "pve", status: "online", uptime: 5000 };
+  assert.deepEqual(plain(Model.nodePowerActions(node)), ["reboot", "shutdown"]);
+  assert.deepEqual(plain(Model.nodePowerActions({ name: "pve", status: "offline" })), []);
+  assert.deepEqual(plain(Model.nodePowerActions(null)), []);
+  const guests = [guest({ vmid: 1 }), guest({ vmid: 2 }), guest({ vmid: 3, status: "stopped" }), guest({ vmid: 4, node: "pve2" })];
+  assert.equal(Model.nodeQuestion("shutdown", node, guests),
+    "The 2 guests running on it stop too. Nothing here can turn the host back on.");
+  assert.match(Model.nodeQuestion("reboot", node, guests.slice(0, 1)), /^The guest running on it stops too\. Only guests set to start/);
+  assert.match(Model.nodeQuestion("reboot", node, []), /^No guest is running on it\./);
+});
+
+test("node power: under way until the node is back with a fresh uptime", () => {
+  const sent = { key: "node/pve", action: "reboot", uptime: 5000, at: 1000 };
+  const node = (uptime, name) => ({ name: name || "pve", status: "online", uptime });
+  assert.equal(Model.nodeGoing(sent, node(5000), 2000), "reboot", "down: the last figures stay");
+  assert.equal(Model.nodeGoing(sent, node(5060), 61000), "reboot", "still stopping its guests");
+  assert.equal(Model.nodeGoing(sent, node(12), 90000), "", "back up");
+  assert.equal(Model.nodeGoing(sent, node(5000), 1000 + 600000), "", "given up on after ten minutes");
+  assert.equal(Model.nodeGoing(sent, node(5000, "pve2"), 2000), "", "another node");
+  assert.equal(Model.nodeGoing(null, node(5000), 2000), "");
+});
+
+test("node view: a POWER row only when the token may power the node", () => {
+  const node = { name: "pve", status: "online", cpu: 0.1, maxcpu: 4, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 5000 };
+  const power = (over) => Model.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).find((r) => r.kind === "power");
+  assert.equal(power({}), undefined, "guest rights alone show nothing here");
+  const row = power({ powerNode: true });
+  assert.equal(row.guestKey, "node/pve");
+  assert.deepEqual(plain(row.actions.map((a) => a.id)), ["reboot", "shutdown"]);
+  assert.equal(power({ powerNode: true, nodeGoing: "shutdown" }).pending, "shutting down…");
+  assert.equal(power({ powerNode: true, powerTask: { key: "node/pve", action: "reboot" } }).actions.length, 0);
+});

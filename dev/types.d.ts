@@ -104,6 +104,10 @@ interface ModelState {
   powerGuests?: Record<string, boolean>
   /** The one power action in flight. */
   powerTask?: { key: string; action: string } | null
+  /** Whether the token may power the open node (Sys.PowerMgmt). */
+  powerNode?: boolean
+  /** The action sent to the open node and still under way, or "". */
+  nodeGoing?: string
 }
 
 /** One meter on a node row. */
@@ -147,7 +151,7 @@ interface Row {
   copy?: string
   /** Guest row: what the cursor row offers in place of its figures. */
   powerActions?: string[]
-  /** Power row: the guest it belongs to, its buttons, and what is running. */
+  /** Power row: the guest or node it belongs to, its buttons, and what is running. */
   guestKey?: string
   actions?: { id: string; label: string }[]
   pending?: string

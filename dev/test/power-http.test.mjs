@@ -85,6 +85,17 @@ test("a power action is a POST with an empty body and the token header, and retu
   assert.equal(sent.body, "");
 });
 
+test("a node action is a POST whose whole body is its one command", async () => {
+  const before = seen.length;
+  const { code } = await request(Api.nodePowerUrl(host, "pve", "shutdown"),
+    { caCert: join(dir, "ca.pem"), method: "POST", body: Api.nodePowerBody("shutdown") });
+  assert.equal(code, 0);
+  const sent = seen[before];
+  assert.equal(sent.method, "POST");
+  assert.equal(sent.url, "/api2/json/nodes/pve/status");
+  assert.equal(sent.body, "command=shutdown");
+});
+
 test("the task is polled at its encoded UPID until Proxmox says it stopped", async () => {
   const before = seen.length;
   const { response } = await request(Api.taskStatusUrl(host, "pve", UPID), { caCert: join(dir, "ca.pem") });

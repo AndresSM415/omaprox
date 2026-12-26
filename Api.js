@@ -215,13 +215,19 @@ function agentInterfacesUrl(host, node, vmid) {
 }
 
 // What the token may do, at every path where it may do anything, or on one
-// guest alone when its vmid is given. Any token may ask about itself; nothing
-// beyond authentication is needed.
-/** @param {string} host @param {number|string} [vmid] @returns {string} */
-function permissionsUrl(host, vmid) {
+// guest or node alone when its path is given. Any token may ask about itself;
+// nothing beyond authentication is needed.
+/** @param {string} host @param {string} [path] @returns {string} */
+function permissionsUrl(host, path) {
   return apiBase(host) + "/access/permissions"
-    + (vmid === undefined ? "" : "?path=" + encodeURIComponent("/vms/" + vmid));
+    + (path === undefined ? "" : "?path=" + encodeURIComponent(path));
 }
+
+// Where Proxmox keeps the permissions of one guest, and of one node.
+/** @param {number|string} vmid @returns {string} */
+function guestPath(vmid) { return "/vms/" + vmid; }
+/** @param {string} node @returns {string} */
+function nodePath(node) { return "/nodes/" + node; }
 
 // The only status endpoints Omaprox ever POSTs to. An action is looked up
 // here before it becomes part of a URL, so no other string can reach one.
@@ -260,6 +266,27 @@ function powerUrl(host, node, vtype, vmid, action) {
 // underscores and hyphens, starting with a letter or digit. Guest and node
 // names that fail it never reach a command or a request path.
 var PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// A node's own status endpoint takes the action as its one parameter. These two
+// bodies are the only ones Omaprox ever sends, looked up here like the
+// endpoints above, so no other text can become one.
+/** @type {Record<string, string>} */
+var NODE_COMMANDS = {
+  reboot: "command=reboot",
+  shutdown: "command=shutdown",
+};
+
+/** @param {string} action @returns {string} */
+function nodePowerBody(action) {
+  return Object.prototype.hasOwnProperty.call(NODE_COMMANDS, action) ? NODE_COMMANDS[action] : "";
+}
+
+// "" for anything but a known action on a node with a plain name.
+/** @param {string} host @param {string} node @param {string} action @returns {string} */
+function nodePowerUrl(host, node, action) {
+  if (nodePowerBody(action) === "" || !PLAIN_NAME.test(String(node))) return "";
+  return apiBase(host) + "/nodes/" + encodeURIComponent(node) + "/status";
+}
 
 // The task id a power action answers with comes from the server and goes into
 // the next request's path, so it has to be one: Proxmox's UPID shape
@@ -356,7 +383,7 @@ function normalizeWebUrl(value) {
 // That last step is a guess in one case: Proxmox leaves out every path where
 // the token has nothing, so a guest closed off with NoAccess looks like one
 // that inherits. This is for the list, where asking about each guest would be
-// a request apiece; holdsOnGuest() reads the exact answer, and is asked before
+// a request apiece; holdsAt() reads the exact answer, and is asked before
 // anything is sent.
 /** @param {Record<string, Record<string, unknown>>|null} perms @param {number|string} vmid @param {string} pool @param {string} priv @returns {boolean} */
 function hasPrivilege(perms, vmid, pool, priv) {
@@ -375,13 +402,12 @@ function hasPrivilege(perms, vmid, pool, priv) {
   return false;
 }
 
-// The same question put to Proxmox about one guest (permissionsUrl with a
-// vmid). It works out inheritance, pools, NoAccess and the token's own
+// The same question put to Proxmox about one guest or node (permissionsUrl
+// with a path). It works out inheritance, pools, NoAccess and the token's own
 // separation, and answers { path: { privilege: propagate } }: listed at all
 // means held, whatever the propagate flag says.
-/** @param {any} data @param {number|string} vmid @param {string} priv @returns {boolean} */
-function holdsOnGuest(data, vmid, priv) {
-  var path = "/vms/" + vmid;
+/** @param {any} data @param {string} path @param {string} priv @returns {boolean} */
+function holdsAt(data, path, priv) {
   if (!data || typeof data !== "object" || !Object.prototype.hasOwnProperty.call(data, path)) return false;
   var held = data[path];
   return !!held && typeof held === "object" && Object.prototype.hasOwnProperty.call(held, priv);
@@ -412,7 +438,7 @@ function curlQuote(value) {
     .replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-/** @param {string} token @param {string} url @param {{caCert?: string, method?: string}} [options] @returns {string} */
+/** @param {string} token @param {string} url @param {{caCert?: string, method?: string, body?: string}} [options] @returns {string} */
 function curlConfig(token, url, options) {
   var opts = options || {};
   var lines = [
@@ -436,11 +462,12 @@ function curlConfig(token, url, options) {
   // is what caCert is for; without one, curl checks against the system's
   // trusted CAs, which covers a node behind a real certificate.
   if (opts.caCert) lines.push("cacert = " + curlQuote(opts.caCert));
-  // The power actions, and nothing else, are POSTs. Their endpoints take no
-  // parameters, so the body is empty; API tokens need no CSRF header.
+  // The power actions, and nothing else, are POSTs. A guest's endpoints take no
+  // parameters, so the body is empty; a node's takes one (nodePowerBody). API
+  // tokens need no CSRF header.
   if (opts.method === "POST") {
     lines.push('request = "POST"');
-    lines.push('data = ""');
+    lines.push("data = " + curlQuote(opts.body || ""));
   }
   // The status code is appended on its own line because Proxmox answers 401
   // with a body that is either empty or indistinguishable from a successful

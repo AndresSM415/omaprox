@@ -13,8 +13,9 @@ Omaprox is a dashboard first. With a read-only API token, which is all it
 needs, nothing in it starts, stops, migrates, snapshots or reconfigures a
 guest. Give the token the right to power guests and it adds start, shut
 down and reboot, plus suspend and resume for VMs — see [Power
-actions](#power-actions). It never does more than the token allows, and
-nothing beyond powering guests in any case.
+actions](#power-actions). A separate right adds reboot and shut down for the
+Proxmox host itself. It never does more than the token allows, and nothing
+beyond power in any case.
 
 ## Install
 
@@ -179,14 +180,35 @@ single guests for just those:
 
 ```bash
 pveum role add OmaproxPower --privs VM.PowerMgmt
-pveum acl modify /vms --tokens 'root@pam!omaprox' --roles OmaproxPower
+pveum acl modify /vms --tokens 'root@pam!omaprox' --roles PVEAuditor,OmaproxPower
 ```
+
+Keep `PVEAuditor` in that command: a grant on `/vms` replaces what the token
+inherits from `/`, so without it the guests would vanish from the panel.
 
 Or in the web UI: *Datacenter → Permissions → Roles → Create* with only
 `VM.PowerMgmt`, then *Permissions → Add → API Token Permission* as in step 1.
 The list picks the change up within five minutes, or at once when you press
 `r`; an open guest's view, at its next refresh. Remove the grant and the buttons go with it; Proxmox checks every
 request either way.
+
+### The host itself
+
+Rebooting or shutting down a Proxmox host is a different privilege,
+`Sys.PowerMgmt`, and Omaprox offers it only to a token that holds it on that
+host. The buttons are in the host's own view and nowhere else, and the
+question says how many running guests go down with it. Answer with `y` or the
+button; Enter does nothing there.
+
+```bash
+pveum role add OmaproxHostPower --privs Sys.PowerMgmt
+pveum acl modify /nodes/pve --tokens 'root@pam!omaprox' --roles PVEAuditor,OmaproxHostPower
+```
+
+Think before granting it. A host that is shut down has to be turned on by
+hand, or with whatever remote management it has: Omaprox talks to Proxmox, and
+there is no Proxmox left to ask. If a guest is your way in from outside (a VPN
+or Tailscale router), a shutdown closes that too.
 
 ## Consoles
 

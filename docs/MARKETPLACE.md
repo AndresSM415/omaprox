@@ -102,13 +102,15 @@ that does.
     the plugin folder.
   - Rule: scratch files belong in an owner-only directory, never a shared
     `/tmp` path.
-- **Power actions** appear only when the token holds `VM.PowerMgmt`, ask before
-  stopping or pausing a guest, and are never reachable over IPC.
-  - *Where:* `Service.askPermission` asks Proxmox about the exact guest before
+- **Power actions** appear only when the token holds `VM.PowerMgmt` (guests) or
+  `Sys.PowerMgmt` (a node), ask before stopping or pausing anything, and are
+  never reachable over IPC.
+  - *Where:* `Service.askPermission` asks Proxmox about the exact guest or node before
     every action and `Service.sendPower` runs only on its yes;
     `Service.confirmPower` ignores an answer given within
     `powerConfirmDelayMs`; `Api.powerUrl` builds URLs for the five endpoints in
-    `Api.POWER_ENDPOINTS` alone. The `IpcHandler` in `Panel.qml` has no power
+    `Api.POWER_ENDPOINTS` alone, and `Api.nodePowerBody` knows two commands. A
+    node's question is not answered by Enter (`Panel.enterAnswers`). The `IpcHandler` in `Panel.qml` has no power
     function.
 - **Nothing shipped triggers a baseline review capability:**
   - no install scripts, packages or services;

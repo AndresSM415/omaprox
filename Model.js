@@ -407,7 +407,35 @@ function powerActions(guest, paused, view) {
   return []
 }
 
-// The action in flight for this guest, if it has one.
+// A node offers two, and no start: a host that is off cannot be asked.
+/** @param {PveNode|null} node @returns {string[]} */
+function nodePowerActions(node) {
+  return node && node.status === "online" ? ["reboot", "shutdown"] : []
+}
+
+// What confirming a node's action does, with the number of guests it takes
+// along. Every guest on it goes down, which is easy to forget from a button.
+/** @param {string} action @param {PveNode} node @param {Guest[]} guests @returns {string} */
+function nodeQuestion(action, node, guests) {
+  var running = guests.filter(function(g) { return g.node === node.name && g.status === RUNNING }).length
+  return (running === 0 ? "No guest is running on it."
+      : running === 1 ? "The guest running on it stops too."
+      : "The " + running + " guests running on it stop too.")
+    + (action === "shutdown" ? " Nothing here can turn the host back on."
+      : " Only guests set to start at boot come back by themselves.")
+}
+
+// Proxmox answers a node's action with nothing to follow: it was sent, and that
+// is all there is to know. It counts as under way while the node still shows
+// the uptime it had, for at most ten minutes. A host that is down keeps its
+// last figures, so this holds until it is back with a fresh uptime.
+/** @param {{key: string, action: string, uptime: number, at: number}|null} sent @param {PveNode|null} node @param {number} now @returns {string} */
+function nodeGoing(sent, node, now) {
+  return sent && node && sent.key === "node/" + node.name
+    && node.uptime >= sent.uptime && now - sent.at < 600000 ? sent.action : ""
+}
+
+// The action in flight for this guest or node, if it has one.
 /** @param {ModelState} state @param {string} key @returns {{key: string, action: string}|null} */
 function powerTaskFor(state, key) {
   return state.powerTask && state.powerTask.key === key ? state.powerTask : null
@@ -882,7 +910,25 @@ function buildNodeView(state) {
     })
   }
 
+  /** @type {{title: string, rows: Row[]}[]} */
   var groups = [{ title: "RESOURCES", rows: meters }]
+
+  // Only for a node the token may power, and only here: the overview offers
+  // nothing for a node, since one press there would reach every guest on it.
+  if (state.powerNode) {
+    var nodeKey = "node/" + node.name
+    var inFlight = powerTaskFor(state, nodeKey)
+    var going = inFlight ? inFlight.action : state.nodeGoing || ""
+    var ids = going ? [] : nodePowerActions(node)
+    if (ids.length > 0 || going) {
+      groups.push({ title: "POWER", rows: [{
+        kind: "power", key: nodeKey + "/power", guestKey: nodeKey,
+        actions: ids.map(function(id) { return { id: id, label: powerWords(id).label } }),
+        pending: going ? powerWords(going).doing : "",
+        selectable: false
+      }] })
+    }
+  }
 
   /** @type {Row[]} */
   var load = []

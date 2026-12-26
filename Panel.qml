@@ -524,12 +524,20 @@ Panel {
     clampCursor()
   }
 
+  // A question is waiting: Enter answers it, whatever the cursor is on. Not
+  // one about a node, which takes every guest on it down: that needs a `y` or
+  // a click, and Enter does nothing until it is answered.
+  function enterAnswers() {
+    if (!pve.powerConfirm) return false
+    if (pve.powerConfirm.view !== "node") pve.confirmPower()
+    return true
+  }
+
   // Enter drills into a guest from a list, and opens the web UI once you are
   // already looking at one — at which point "in" has nowhere left to go and
   // the Proxmox UI is the thing you actually wanted.
   function activateCursor() {
-    // A question is waiting: Enter answers it, whatever the cursor is on.
-    if (pve.powerConfirm) { pve.confirmPower(); return }
+    if (enterAnswers()) return
     var row = currentRow
     if (!row) return
     if (row.kind === "note") {
@@ -565,6 +573,10 @@ Panel {
   // nothing for a guest that offers none — so on a read-only token they are
   // dead keys, exactly as before.
   function powerKey(key) {
+    if (inNode) {
+      if (key !== "z") pve.requestNodePower(key === "s" ? "shutdown" : "reboot")
+      return
+    }
     var guest = actionGuest
     if (!guest) return
     var view = inGuest ? "guest" : "list"
@@ -581,10 +593,15 @@ Panel {
   // under the cursor is no longer the one asked about — the pointer drifted to
   // another row, a poll reordered the list under a still cursor, or the cursor
   // was hidden — the question is off the screen, and Enter must not answer it:
-  // Enter would mean "open this row" to anyone looking at the panel.
+  // Enter would mean "open this row" to anyone looking at the panel. One asked
+  // in a guest's or node's own view goes with that view, a search included.
   function dropStalePowerQuestion() {
     var pending = pve.powerConfirm
-    if (!pending || pending.view !== "list") return
+    if (!pending) return
+    if (pending.view !== "list") {
+      if (filter !== "" || pve.selectedKey !== pending.key) pve.cancelPower()
+      return
+    }
     var guest = root.cursorActive ? root.actionGuest : null
     if (!guest || Model.guestKey(guest) !== pending.key) pve.cancelPower()
   }
@@ -612,9 +629,9 @@ Panel {
     return ""
   }
 
-  // The guest view's power keys, for the legend: only what this guest offers.
+  // The detail view's power keys, for the legend: only what is offered there.
   function powerLegend() {
-    var actions = inGuest ? pve.powerActionsFor(pve.selectedGuest, "guest") : []
+    var actions = inNode ? pve.nodeActions() : inGuest ? pve.powerActionsFor(pve.selectedGuest, "guest") : []
     var out = ""
     for (var i = 0; i < actions.length; i++)
       out += "   " + powerKeyFor(actions[i]) + " " + Model.powerWords(actions[i]).label.toLowerCase()
@@ -735,6 +752,8 @@ Panel {
         caUnusable: pve.caUnusable,
         powerPermsLoaded: pve.powerPerms !== null,
         powerGuests: pve.powerCount,
+        powerNode: pve.powerNode,
+        powerQuestion: pve.powerConfirm ? pve.powerConfirm.action + " " + pve.powerConfirm.name : "",
         powerTask: pve.powerTask ? pve.powerTask.action + " " + pve.powerTask.name : "",
         hostError: pve.hostError,
         credentialWarning: pve.credentialWarning,
@@ -905,7 +924,7 @@ Panel {
       }
       onActivateRequested: {
         // The guest view has no cursor, but a question can still be waiting.
-        if (pve.powerConfirm) { pve.confirmPower(); return }
+        if (root.enterAnswers()) return
         if (root.cursorActive) root.activateCursor()
       }
       // Escape unwinds one level before it closes the panel, so it is never a
@@ -918,6 +937,7 @@ Panel {
       onTextKey: function(t) {
         if (pve.powerConfirm && t === "y") { pve.confirmPower(); return }
         if (t === "/") {
+          pve.cancelPower()
           if (!root.inGuest && !root.inNode) root.rememberPlace()
           root.filtering = true
           Qt.callLater(function() { filterField.forceActiveFocus() })
@@ -1082,13 +1102,13 @@ Panel {
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           if (pve.powerConfirm)
-            return "⏎/y " + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
+            return (pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
           // "web" rather than "web ui": with a page pinned to the guest this
           // key stops going to Proxmox, and a legend still promising the
           // Proxmox UI would be describing the behaviour it replaced.
           // No "j/k move" in a detail view: it does nothing there now, and a
           // legend is a promise about which keys work.
-          if (root.inNode) return "h back   t console   o web   c copy   r refresh"
+          if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + "   r refresh"
           if (root.inGuest) {
             return "h back   t console   o web   c copy"
               + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"
@@ -1823,15 +1843,16 @@ Panel {
   Component { id: noteComponent; NoteRow {} }
   Component { id: powerComponent; PowerRow {} }
 
-  // The guest view's POWER section: a button for each action the guest offers,
-  // what is running while it runs, and the question an action asked.
+  // The POWER section of a guest's or node's view: a button for each action it
+  // offers, what is running while it runs, and the question an action asked.
   component PowerRow: Item {
     id: power
     property var row: null
     property int rowIndex: -1
 
-    readonly property var guest: row ? pve.guestByKey(String(row.guestKey || "")) : null
-    readonly property var confirm: row && pve.powerConfirm && pve.powerConfirm.view === "guest"
+    readonly property bool isNode: !!row && String(row.guestKey || "").indexOf("node/") === 0
+    readonly property var guest: row && !isNode ? pve.guestByKey(String(row.guestKey || "")) : null
+    readonly property var confirm: row && pve.powerConfirm && pve.powerConfirm.view !== "list"
       && pve.powerConfirm.key === row.guestKey ? pve.powerConfirm : null
 
     implicitHeight: powerColumn.implicitHeight + Style.spacing.lg
@@ -1870,7 +1891,8 @@ Panel {
             fontFamily: root.fontFamily
             fontSize: Style.font.bodySmall
             iconSize: Style.font.bodySmall
-            onClicked: pve.requestPower(power.guest, modelData.id, "guest")
+            onClicked: power.isNode ? pve.requestNodePower(modelData.id)
+              : pve.requestPower(power.guest, modelData.id, "guest")
           }
         }
       }
@@ -1905,7 +1927,7 @@ Panel {
           Text {
             textFormat: Text.PlainText
             width: parent.width
-            text: power.confirm ? Model.powerWords(power.confirm.action).ask : ""
+            text: power.confirm ? power.confirm.ask : ""
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -1916,7 +1938,8 @@ Panel {
             spacing: Style.space(8)
 
             Button {
-              text: (power.confirm ? Model.powerWords(power.confirm.action).label : "") + "  ⏎"
+              text: (power.confirm ? Model.powerWords(power.confirm.action).label : "")
+                + (power.isNode ? "  y" : "  ⏎")
               active: true
               bordered: true
               foreground: root.foreground
