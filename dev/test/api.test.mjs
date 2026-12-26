@@ -237,3 +237,36 @@ test("local files: a real stat notices a rewrite by rename, and reads stop at th
   assert.equal(Api.utf8Length("é"), 2);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("power: one POST to the guest's status endpoint, for listed actions only", () => {
+  assert.equal(Api.guestPowerUrl("pve", "pve 1", "qemu", 100, "shutdown"),
+    "https://pve:8006/api2/json/nodes/pve%201/qemu/100/status/shutdown");
+  assert.equal(Api.guestPowerUrl("pve", "pve", "lxc", "101", "start"),
+    "https://pve:8006/api2/json/nodes/pve/lxc/101/status/start");
+  for (const [vtype, vmid, action] of [
+    ["qemu", 100, "stop"], ["qemu", 100, "../../config"], ["qemu", 100, ""],
+    ["node", 100, "start"], ["qemu", "100/../1", "start"], ["qemu", "", "start"],
+  ])
+    assert.equal(Api.guestPowerUrl("pve", "pve", vtype, vmid, action), "", `${vtype} ${vmid} ${action}`);
+  const post = Api.curlConfig("t", "https://pve:8006/x", { post: true });
+  assert.match(post, /^request = "POST"$/m);
+  assert.match(post, /^data = ""$/m);
+  assert.match(post, /^proto = "=https"$/m);
+  // Everything else stays a GET.
+  assert.doesNotMatch(Api.curlConfig("t", "https://pve:8006/x", {}), /^(request|data) /m);
+});
+
+test("power: offered only when Proxmox lists VM.PowerMgmt on the guest's own path", () => {
+  const path = Api.guestAclPath(100);
+  assert.equal(path, "/vms/100");
+  assert.equal(Api.permissionsUrl("pve", path), "https://pve:8006/api2/json/access/permissions?path=%2Fvms%2F100");
+  // The number is the propagate flag: 0 still means the privilege is held.
+  assert.equal(Api.hasPrivilege({ "/vms/100": { "VM.PowerMgmt": 0 } }, path, "VM.PowerMgmt"), true);
+  // What a PVEAuditor token gets back, measured.
+  const auditor = { "/vms/100": { "VM.Audit": 1, "Sys.Audit": 1, "Datastore.Audit": 1 } };
+  assert.equal(Api.hasPrivilege(auditor, path, "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege({ "/vms/101": { "VM.PowerMgmt": 1 } }, path, "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege({ "/vms/100": "VM.PowerMgmt" }, path, "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege(null, path, "VM.PowerMgmt"), false);
+  assert.equal(Api.hasPrivilege({ "/vms/100": { toString: 1 } }, path, "constructor"), false);
+});

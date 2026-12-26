@@ -104,6 +104,12 @@ that does.
     `/tmp` path.
 - **Power actions** appear only when the token holds `VM.PowerMgmt`, ask before
   stopping or pausing a guest, and are never reachable over IPC.
+  - *Where:* `Service.refreshPowerPermission` asks `/access/permissions` for
+    `/vms/<vmid>` and `Api.hasPrivilege` reads the answer; `Model.powerActions`
+    marks shut down, reboot and pause `confirm`, and `Service.confirmPower`
+    sends only a yes given after `powerConfirmDelayMs`, for the same guest in
+    the same state. `Api.guestPowerUrl` builds URLs for `POWER_ACTIONS` alone.
+    The `IpcHandler` in `Panel.qml` has no power function.
 - **Nothing shipped triggers a baseline review capability:**
   - no install scripts, packages or services;
   - no non-negated mention of `sudo`, `pkexec`, `systemctl` or `systemd-run`

@@ -223,6 +223,51 @@ function nodeHealth(node, thresholds, prevAlarming) {
   return { alarming: false, reason: "" }
 }
 
+// ---------------------------------------------------------------- power
+
+// Where a guest is for the purpose of switching it, read from its own status
+// when that has arrived. A paused VM is still "running" to the cluster list;
+// only its qmpstatus says it is paused. Anything else (a migration, a backup
+// in progress, a state Proxmox has not finished) offers nothing.
+/** @param {Guest} guest @param {any} [status] @returns {string} */
+function powerState(guest, status) {
+  var detailed = status || {}
+  var qmp = String(detailed.qmpstatus || "")
+  var state = String(detailed.status || guest.status || "")
+  if (qmp === PAUSED || state === PAUSED || state === "suspended") return PAUSED
+  if (state === RUNNING) return RUNNING
+  if (state === STOPPED) return STOPPED
+  return ""
+}
+
+// The actions a guest offers in its current state, with their key. Starting
+// or resuming asks for nothing; everything that takes a guest down or holds
+// it asks first. Pausing is offered for VMs only: a container's suspend is
+// marked experimental in Proxmox.
+/** @param {Guest} guest @param {any} [status] @returns {PowerAction[]} */
+function powerActions(guest, status) {
+  var state = powerState(guest, status)
+  if (state === STOPPED)
+    return [{ action: "start", label: "Start", key: "s", confirm: false }]
+  if (state === PAUSED)
+    return [{ action: "resume", label: "Resume", key: "s", confirm: false }]
+  if (state !== RUNNING) return []
+  var actions = [
+    { action: "shutdown", label: "Shut down", key: "S", confirm: true },
+    { action: "reboot", label: "Reboot", key: "R", confirm: true }
+  ]
+  if (guest.type === "qemu")
+    actions.push({ action: "suspend", label: "Pause", key: "z", confirm: true })
+  return actions
+}
+
+/** @param {Guest} guest @param {any} status @param {string} action @returns {PowerAction|null} */
+function powerAction(guest, status, action) {
+  var actions = powerActions(guest, status)
+  for (var i = 0; i < actions.length; i++) if (actions[i].action === action) return actions[i]
+  return null
+}
+
 // ---------------------------------------------------------------- normalizing
 
 // Characters that are never part of a name and can make one do something: C0
@@ -730,9 +775,28 @@ function buildGuestView(state) {
 
   groups.push({ title: "GUEST", rows: facts })
 
-  // What this panel can do to the guest's *session* — which is to say, to this
-  // machine's idea of the guest. Nothing here touches the cluster.
-  //
+  // Only when the token holds VM.PowerMgmt on this guest, so a read-only token
+  // shows the same view it always did. An action waiting for its yes takes
+  // the place of the row that asked for it.
+  var power = state.power || null
+  if (power && power.allowed && power.key === key) {
+    var actions = powerActions(guest, status)
+    /** @type {Row[]} */
+    var powerRows = []
+    for (var a = 0; a < actions.length; a++) {
+      var act = actions[a]
+      var confirming = power.pending === act.action
+      powerRows.push({
+        kind: "note", key: key + "/power/" + act.action,
+        name: confirming
+          ? act.label + " " + guest.name + "?  y confirms, any other key cancels"
+          : act.label + "   " + act.key,
+        power: act.action, confirming: confirming, selectable: true
+      })
+    }
+    groups.push({ title: "POWER", rows: powerRows })
+  }
+
   return flatten(groups)
 }
 

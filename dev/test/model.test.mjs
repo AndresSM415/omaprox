@@ -210,3 +210,33 @@ test("the caps keep the lowest entries whatever order the response uses", () => 
   assert.equal(split.nodesLeftOut, 200);
   assert.equal(Model.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
 });
+
+test("power: what a guest offers follows its state, and taking it down asks first", () => {
+  const offered = (g, status) => plain(Model.powerActions(g, status)).map((a) => a.action + (a.confirm ? "?" : ""));
+  assert.deepEqual(offered(guest({ status: "stopped" })), ["start"]);
+  assert.deepEqual(offered(guest({ type: "lxc" })), ["shutdown?", "reboot?"]);
+  assert.deepEqual(offered(guest({ type: "qemu" })), ["shutdown?", "reboot?", "suspend?"]);
+  // A paused VM is "running" in the cluster list; its own status says paused.
+  assert.deepEqual(offered(guest({ type: "qemu" }), { status: "running", qmpstatus: "paused" }), ["resume"]);
+  // Its own status wins over a cluster list that has not caught up.
+  assert.deepEqual(offered(guest({ status: "running" }), { status: "stopped" }), ["start"]);
+  assert.deepEqual(offered(guest({ status: "migrating" })), []);
+  assert.equal(Model.powerAction(guest({ status: "stopped" }), null, "shutdown"), null);
+});
+
+test("guest view: POWER appears only for the guest the token may switch", () => {
+  const g = guest({ type: "qemu", name: "web" });
+  const key = Model.guestKey(g);
+  const view = (power) => plain(Model.buildRows(state({ guests: [g], selectedGuest: g, power })));
+  const powerRows = (rows) => rows.filter((r) => r.power);
+  assert.equal(powerRows(view(undefined)).length, 0);
+  assert.equal(powerRows(view({ key, allowed: false, pending: "" })).length, 0);
+  assert.equal(powerRows(view({ key: "pve/qemu/999", allowed: true, pending: "" })).length, 0);
+  const rows = powerRows(view({ key, allowed: true, pending: "" }));
+  assert.deepEqual(rows.map((r) => r.power), ["shutdown", "reboot", "suspend"]);
+  assert.equal(rows[0].sectionTitle, "POWER");
+  assert.equal(rows.some((r) => r.confirming), false);
+  const asking = powerRows(view({ key, allowed: true, pending: "reboot" }));
+  assert.equal(asking[1].confirming, true);
+  assert.match(asking[1].name, /^Reboot web\? {2}y confirms/);
+});

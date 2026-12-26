@@ -86,6 +86,16 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   (`Panel.filterKey`, using Omarchy's `Util.editsFilter`), and Ctrl+V or
   Shift+Insert pastes at most 256 bytes, giving up after two seconds
   (`filterPaste`). Don't put a `TextField` back.
+- **Power actions follow the token, not a setting.** A guest's view offers
+  start, shut down, reboot, pause and resume only when `/access/permissions`
+  lists `VM.PowerMgmt` on `/vms/<vmid>`: Proxmox works out inheritance, pools
+  and privilege separation itself, so nothing here second-guesses it, and the
+  answer is re-read on every poll while the guest is open. Anything that takes
+  a guest down asks first; only `y` or a second click answers, never Enter,
+  and not within 400 ms of the question (a double click). The yes is dropped
+  if the guest changed state or another one was opened. The action name is
+  held to `Api.POWER_ACTIONS`, a response after a host or token change is
+  dropped, and IPC has no way in. No hard stop: shutdown is the ACPI one.
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 
