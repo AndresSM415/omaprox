@@ -54,7 +54,9 @@ scripts.Pve = "Service.qml";
 if (!/^singleton Pve 1\.0 Service\.qml$/m.test(readFileSync(base + "qmldir", "utf8")) || !/^pragma Singleton$/m.test(service))
   fail("qmldir and Service.qml must agree that Pve is a singleton, or every monitor gets its own");
 
-const qmlFiles = readdirSync(base).filter((f) => f.endsWith(".qml")).sort();
+// Everything that ships, folders included; not the development and demo files.
+const qmlFiles = readdirSync(base, { recursive: true, encoding: "utf8" })
+  .filter((f) => f.endsWith(".qml") && !/^(dev|docs|\.[^/]*)\//.test(f)).sort();
 let uses = 0;
 for (const file of qmlFiles) {
   const lines = stripComments(readFileSync(base + file, "utf8")).split("\n");
