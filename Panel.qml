@@ -583,6 +583,11 @@ Panel {
     return true
   }
 
+  // A second s answers the question the first one asked, for a guest. Not for a
+  // node, for the same reason as Enter above.
+  readonly property bool sAnswers: !!Pve.power.question && Pve.power.question.action === "shutdown"
+    && Pve.power.question.view !== "node"
+
   // Enter drills into a guest from a list, and opens the web UI once you are
   // already looking at one — at which point "in" has nowhere left to go and
   // the Proxmox UI is the thing you actually wanted.
@@ -961,6 +966,11 @@ Panel {
 
         HoverHandler { onPointChanged: if (hovered) root.pointerMoved(point.scenePosition) }
 
+        // Whether s is still down since it was last pressed (see onTextKey).
+        property bool sHeld: false
+        onActiveFocusChanged: if (!activeFocus) sHeld = false
+        Keys.onReleased: function(event) { if (event.key === Qt.Key_S && !event.isAutoRepeat) sHeld = false }
+
         onMoveRequested: function(dx, dy) {
           // A readout has no cursor to move, but left is still how you get out
           // of one — it is the drill-down axis rather than cursor movement, and
@@ -986,6 +996,13 @@ Panel {
         onTabRequested: function(direction) { root.switchPanel(direction) }
         onTextKey: function(t) {
           if (Pve.power.question && t === "y") { Pve.power.confirm(); return }
+          if (Pve.power.question && t === "n") { Pve.power.cancel(); return }
+          if (t === "s") {
+            // Held down it repeats, and only the first of those is a press.
+            if (keyCatcher.sHeld) return
+            keyCatcher.sHeld = true
+            if (root.sAnswers) { Pve.power.confirm(); return }
+          }
           if (t === "/") {
             Pve.power.cancel()
             if (!root.inGuest && !root.inNode) root.rememberPlace()
@@ -1151,7 +1168,7 @@ Panel {
             if (!Pve.configured) return "r retry   esc close"
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
             if (Pve.power.question)
-              return (Pve.power.question.view === "node" ? "y " : "⏎/y ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   esc cancel"
+              return (Pve.power.question.view === "node" ? "y " : root.sAnswers ? "⏎/y/s " : "⏎/y ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   n/esc cancel"
             // "web" rather than "web ui": with a page pinned to the guest this
             // key stops going to Proxmox, and a legend still promising the
             // Proxmox UI would be describing the behaviour it replaced.

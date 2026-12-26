@@ -174,8 +174,9 @@ read-only token, the panel stays exactly as described above.
   (`z`). Containers have neither: Proxmox still marks them experimental.
 - **Anything that can lose work asks once.** Shut down, reboot and suspend
   wait for Enter, `y` or the confirm button, and ignore an answer in the first
-  0.4 seconds, so a double click cannot confirm. Esc, moving the cursor or
-  closing the panel cancels. Start and resume run at once.
+  0.4 seconds, so a double click cannot confirm. A second `s` confirms a shut
+  down too; holding the key does not. `n`, Esc, moving the cursor
+  or closing the panel cancels. Start and resume run at once.
 - Just before anything is sent, Omaprox asks Proxmox whether the token may
   power that exact guest, and sends nothing unless the answer is yes.
 - While an action runs, the guest's light turns to your theme's accent and
