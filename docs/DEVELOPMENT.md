@@ -103,6 +103,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   Proxmox's exact answer, and `POST /nodes/<node>/status` gets one of two fixed
   bodies (`Api.NODE_COMMANDS`). Proxmox answers with nothing to follow and
   acts two seconds later, so `Model.nodeGoing` goes by the uptime.
+- **Waking a host is the one thing sent anywhere but to Proxmox** (0.4.0).
+  `bin/omaprox-wake` broadcasts on the interface that reaches the host
+  directly, and refuses when a router, VPN or Tailscale is in between. The MAC
+  comes from the node's own field and is checked by `Api.wakeAddress` and again
+  by the helper; the field's broadcast address is ignored, so the server never
+  picks where this computer sends.
 - **A question goes when its view does** (0.4.0). One asked in a guest's view
   used to survive opening a search, where Enter on a result would have
   confirmed it unseen (`Panel.dropStalePowerQuestion`).

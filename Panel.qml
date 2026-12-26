@@ -312,7 +312,7 @@ Panel {
         + "  ·  esc to leave search"
     var node = pve.selectedNode
     if (inNode && node)
-      return "node  ·  " + String(node.status || "unknown") + "  ·  h to go back"
+      return "node  ·  " + (pve.hostDown ? "not answering" : String(node.status || "unknown")) + "  ·  h to go back"
     var guest = pve.selectedGuest
     if (inGuest && guest) {
       return (guest.type === "lxc" ? "LXC " : "QEMU ") + guest.vmid
@@ -328,7 +328,7 @@ Panel {
   readonly property string heroDetail: {
     if (!pve.configured) return "SETUP"
     var node = pve.selectedNode
-    if (inNode && node) return String(node.status || "").toUpperCase()
+    if (inNode && node) return pve.hostDown ? "NO ANSWER" : String(node.status || "").toUpperCase()
     var guest = pve.selectedGuest
     if (inGuest && guest && filter === "")
       return pve.guestPaused(guest) ? "PAUSED" : String(guest.status || "").toUpperCase()
@@ -545,6 +545,7 @@ Panel {
       else if (row.link) pve.openUrl(row.link)
       return
     }
+    if (row.guestKey === "wake") { pve.wakeHost(); return }
     // From the list, Enter drills into a guest or a node; once inside, it has
     // nowhere left to go and opens the web UI instead.
     if (!inGuest && !inNode && (row.kind === "guest" || row.kind === "node")) {
@@ -573,6 +574,11 @@ Panel {
   // nothing for a guest that offers none — so on a read-only token they are
   // dead keys, exactly as before.
   function powerKey(key) {
+    if (key === "s" && pve.wake && (inNode ? pve.selectedNode.name === pve.wake.name
+        : cursorActive && currentRow && currentRow.guestKey === "wake")) {
+      pve.wakeHost()
+      return
+    }
     if (inNode) {
       if (key !== "z") pve.requestNodePower(key === "s" ? "shutdown" : "reboot")
       return
@@ -611,6 +617,7 @@ Panel {
     switch (action) {
     case "start":
     case "resume":   return "\uf04b"
+    case "wake":
     case "shutdown": return "\uf011"
     case "reboot":   return "\uf01e"
     case "suspend":  return "\uf04c"
@@ -621,6 +628,7 @@ Panel {
   function powerKeyFor(action) {
     switch (action) {
     case "start":
+    case "wake":
     case "shutdown": return "s"
     case "reboot":   return "R"
     case "suspend":
@@ -631,6 +639,7 @@ Panel {
 
   // The detail view's power keys, for the legend: only what is offered there.
   function powerLegend() {
+    if (inNode && pve.wake && !pve.wake.waking && pve.selectedNode.name === pve.wake.name) return "   s turn on"
     var actions = inNode ? pve.nodeActions() : inGuest ? pve.powerActionsFor(pve.selectedGuest, "guest") : []
     var out = ""
     for (var i = 0; i < actions.length; i++)
@@ -753,6 +762,9 @@ Panel {
         powerPermsLoaded: pve.powerPerms !== null,
         powerGuests: pve.powerCount,
         powerNode: pve.powerNode,
+        hostDown: pve.hostDown,
+        canWake: pve.wakeEntry !== null,
+        wake: pve.wake ? (pve.wake.waking ? "waking" : pve.wake.problem || "offered") : "",
         powerQuestion: pve.powerConfirm ? pve.powerConfirm.action + " " + pve.powerConfirm.name : "",
         powerTask: pve.powerTask ? pve.powerTask.action + " " + pve.powerTask.name : "",
         hostError: pve.hostError,
@@ -944,7 +956,7 @@ Panel {
         }
         // A manual refresh also re-reads what the token may do, so a grant or
         // revoke in Proxmox shows up without waiting for the next check.
-        else if (t === "r") { pve.fetchPermissions(); pve.refresh() }
+        else if (t === "r") { pve.fetchPermissions(); pve.learnWake(); pve.refresh() }
         else if (t === "t") root.openConsole()
         else if (t === "o") root.openWebUi()
         else if (t === "c") root.copyCurrent()
@@ -1869,6 +1881,8 @@ Panel {
       Text {
         textFormat: Text.PlainText
         visible: text !== ""
+        width: parent.width
+        wrapMode: Text.WordWrap
         text: power.row ? String(power.row.pending || "") : ""
         color: Commons.Color.accent
         font.family: root.fontFamily
@@ -1891,7 +1905,7 @@ Panel {
             fontFamily: root.fontFamily
             fontSize: Style.font.bodySmall
             iconSize: Style.font.bodySmall
-            onClicked: power.isNode ? pve.requestNodePower(modelData.id)
+            onClicked: modelData.id === "wake" ? pve.wakeHost() : power.isNode ? pve.requestNodePower(modelData.id)
               : pve.requestPower(power.guest, modelData.id, "guest")
           }
         }

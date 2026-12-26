@@ -637,6 +637,8 @@ function buildOverview(state) {
     }
   }
 
+  // First, because nothing below it is current while the host is off.
+  if (state.wake) groups.push({ title: "HOST", rows: [wakeRow(state.wake, true)] })
   // Absent when nothing is wrong, so its presence is the signal.
   groups.push({ title: "NEEDS ATTENTION", rows: attention })
   groups.push({ title: "NODES", rows: nodeRows })
@@ -657,7 +659,7 @@ function buildOverview(state) {
     })
   }
 
-  if (state.guests.length === 0 && state.nodes.length === 0) {
+  if (state.guests.length === 0 && state.nodes.length === 0 && !state.wake) {
     groups.push({
       title: "",
       rows: [{ kind: "note", key: "empty", name: state.emptyMessage || "No guests on this cluster", selectable: false }]
@@ -856,6 +858,21 @@ function buildGuestView(state) {
 // A node's detail is built from the cluster-wide record alone: the one call
 // already carries cpu, memory, disk and uptime for every node, so nothing
 // extra has to be fetched to fill this screen.
+// The host has stopped answering and its address is known: a line saying so and
+// a button to turn it on, or how the attempt is going.
+/** @param {{name: string, waking: boolean, problem: string}} wake @param {boolean} selectable @returns {Row} */
+function wakeRow(wake, selectable) {
+  return {
+    kind: "power", key: "wake", guestKey: "wake", name: wake.name,
+    actions: wake.waking ? [] : [{ id: "wake", label: "Turn on" }],
+    pending: wake.waking ? "waking " + wake.name + "… this can take a few minutes"
+      : wake.problem || wake.name + " is not answering",
+    // Still a row while waking, so the cursor stays put and a second Enter
+    // does not land on the guest below.
+    selectable: selectable
+  }
+}
+
 /** @param {ModelState} state @returns {Row[]} */
 function buildNodeView(state) {
   var node = state.selectedNode
@@ -915,7 +932,9 @@ function buildNodeView(state) {
 
   // Only for a node the token may power, and only here: the overview offers
   // nothing for a node, since one press there would reach every guest on it.
-  if (state.powerNode) {
+  if (state.wake && state.wake.name === node.name) {
+    groups.push({ title: "POWER", rows: [wakeRow(state.wake, false)] })
+  } else if (state.powerNode || state.nodeGoing) {
     var nodeKey = "node/" + node.name
     var inFlight = powerTaskFor(state, nodeKey)
     var going = inFlight ? inFlight.action : state.nodeGoing || ""

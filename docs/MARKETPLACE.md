@@ -112,6 +112,9 @@ that does.
     `Api.POWER_ENDPOINTS` alone, and `Api.nodePowerBody` knows two commands. A
     node's question is not answered by Enter (`Panel.enterAnswers`). The `IpcHandler` in `Panel.qml` has no power
     function.
+  - Turning a host on sends one Wake-on-LAN broadcast on the local network
+    (`bin/omaprox-wake`), only on a press, only to an address its owner put in
+    Proxmox, repeated for at most five minutes.
 - **Nothing shipped triggers a baseline review capability:**
   - no install scripts, packages or services;
   - no non-negated mention of `sudo`, `pkexec`, `systemctl` or `systemd-run`

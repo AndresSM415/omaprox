@@ -210,6 +210,26 @@ hand, or with whatever remote management it has: Omaprox talks to Proxmox, and
 there is no Proxmox left to ask. If a guest is your way in from outside (a VPN
 or Tailscale router), a shutdown closes that too.
 
+### Turning the host back on
+
+A host that is off can be woken over the network (Wake-on-LAN), if you set it
+up while it is on:
+
+1. Turn on Wake-on-LAN in the host's BIOS, and for its network card
+   (`ethtool <card>` should say `Wake-on: g`).
+2. In Proxmox, open *your node → System → Options* and fill in **MAC address
+   for Wake on LAN**.
+
+Omaprox reads that field, which the auditor role already allows, and keeps
+the address in `~/.config/omaprox/wake`. When the host stops answering, the
+panel says so and offers **Turn on**, at the top of the list and in the host's
+own view (`s`). Leave the field empty and nothing is offered.
+
+The signal only travels on the host's own network, so it works at home and
+not over a VPN or Tailscale; the panel tells you when that is the reason.
+Nothing answers it either: Omaprox repeats it every ten seconds until the host
+is back, and gives up after five minutes.
+
 ## Consoles
 
 Press `t`, or click the left edge of a row. Nodes open a shell on

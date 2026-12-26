@@ -336,3 +336,25 @@ test("power: a node that is not a plain name gets no URL", () => {
     assert.equal(Api.powerUrl("pve.lan", node, "qemu", 101, "start"), "", JSON.stringify(node));
   }
 });
+
+test("wake: the address comes from the answering node's own field, and only an address does", () => {
+  assert.equal(Api.hostName("https://pve.lan:8006/"), "pve.lan");
+  assert.equal(Api.hostName("192.168.1.9"), "192.168.1.9");
+  assert.equal(Api.nodeWakeUrl("pve", "n1"), "https://pve:8006/api2/json/nodes/n1/config?property=wakeonlan");
+  assert.equal(Api.nodeWakeUrl("pve", ".."), "");
+  assert.equal(Api.answeringNode([{ type: "cluster", name: "lab" }, { type: "node", name: "a", local: 0 },
+    { type: "node", name: "b", local: 1 }]), "b");
+  for (const bad of [null, {}, [], [null], [{ type: "node", name: "../x", local: 1 }]])
+    assert.equal(Api.answeringNode(bad), "", JSON.stringify(bad));
+  const mac = "a1:b2:c3:00:00:01";
+  assert.equal(Api.wakeAddress({ wakeonlan: "A1:B2:C3:00:00:01" }), mac);
+  assert.equal(Api.wakeAddress({ wakeonlan: "bind-interface=vmbr0,mac=" + mac + ",broadcast-address=10.0.0.255" }), mac);
+  for (const bad of [null, {}, { wakeonlan: "" }, { wakeonlan: "$(id)" }, { wakeonlan: mac + ":02" }, { wakeonlan: mac + "\nx" }])
+    assert.equal(Api.wakeAddress(bad), "", JSON.stringify(bad));
+});
+
+test("wake: the store reads back what the helper writes, and skips what is not that", () => {
+  const store = Api.parseWakeStore("# note\npve.lan = A1:B2:C3:00:00:01 pve\n10.0.0.9 = nonsense pve\n10.0.0.8 = a1:b2:c3:00:00:02 a/b\n");
+  assert.deepEqual(plain(store), { "pve.lan": { mac: "a1:b2:c3:00:00:01", name: "pve" } });
+  assert.equal(store["constructor"], undefined);
+});

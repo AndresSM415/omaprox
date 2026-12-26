@@ -143,3 +143,56 @@ test("omaprox-rdp: FreeRDP's output is capped and the rest drained, so the sessi
   assert.equal(existsSync(join(dir, "flood-done")), true);
   rmSync(dir, { recursive: true, force: true });
 });
+
+// omaprox-wake with stand-ins for the network tools: `ip` answers as told, and
+// `perl` writes down what it was asked to send instead of sending it.
+function wake(args, { route = "10.0.0.9 dev eth0 src 10.0.0.2 uid 1000", addr = "2: eth0    inet 10.0.0.2/24 brd 10.0.0.255 scope global eth0" } = {}) {
+  const { dir, env } = sandbox();
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin/ip"), `#!/bin/bash\ncase "$*" in *"route get"*) echo '${route}' ;; *"addr show"*) echo '${addr}' ;; esac\n`);
+  writeFileSync(join(dir, "bin/perl"), `#!/bin/bash\nprintf '%s ' "\${@: -2}" >${dir}/sent\n`);
+  writeFileSync(join(dir, "bin/getent"), "#!/bin/bash\n[[ $2 == pve.lan ]] && echo '10.0.0.9 STREAM pve.lan'\n");
+  for (const f of ["ip", "perl", "getent"]) chmodSync(join(dir, "bin", f), 0o755);
+  env.PATH = join(dir, "bin") + ":" + env.PATH;
+  const store = join(dir, "cfg/omaprox/wake");
+  const run = (a) => spawnSync("bash", [root + "bin/omaprox-wake", ...a], { env, encoding: "utf8", timeout: 10000 }).status;
+  const statuses = (Array.isArray(args[0]) ? args : [args]).map(run);
+  const read = (f) => (existsSync(f) ? readFileSync(f, "utf8") : null);
+  const result = { status: statuses[statuses.length - 1], statuses, sent: read(join(dir, "sent")), store: read(store),
+    left: existsSync(join(dir, "cfg/omaprox")) ? readdirSync(join(dir, "cfg/omaprox")) : [] };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+const MAC = "a1:b2:c3:00:00:01";
+
+test("omaprox-wake sends to the shared network's broadcast address", () => {
+  assert.deepEqual([wake(["--", "10.0.0.9", MAC]).status, wake(["--", "10.0.0.9", MAC]).sent], [0, MAC + " 10.0.0.255 "]);
+  assert.equal(wake(["--", "pve.lan", MAC]).sent, MAC + " 10.0.0.255 ", "a name is looked up");
+  assert.equal(wake(["--", "gone.lan", MAC]).status, 3);
+});
+
+test("omaprox-wake sends nothing when the host is not on this network", () => {
+  for (const net of [{ route: "10.0.0.9 via 172.16.0.1 dev eth0 src 172.16.0.5 uid 1000" },
+    { route: "10.0.0.9 dev tailscale0 table 52 src 100.64.0.5 uid 1000", addr: "5: tailscale0    inet 100.64.0.5/32 scope global tailscale0" }]) {
+    const out = wake(["--", "10.0.0.9", MAC], net);
+    assert.deepEqual([out.status, out.sent], [4, null], net.route);
+  }
+});
+
+test("omaprox-wake refuses anything but a host, a network card address and a node name", () => {
+  for (const bad of [["--", "-x", MAC], ["--", "a b", MAC], ["--", "10.0.0.9", "$(id)"], ["--", "10.0.0.9", MAC + "\nx"],
+    ["--", "10.0.0.9", ""], ["--remember", "--", "pve", MAC, "a/b"], ["--remember", "--", "pve\n1 = x", MAC, "pve"], []]) {
+    const out = wake(bad);
+    assert.deepEqual([out.status, out.sent, out.store], [2, null, null], JSON.stringify(bad));
+  }
+});
+
+test("omaprox-wake keeps one line a host, and forgets only that one", () => {
+  const keep = (host, mac) => ["--remember", "--", host, mac, "pve"];
+  const two = wake([keep("10.0.0.9", MAC), keep("pve.lan", MAC), keep("10.0.0.9", "a1:b2:c3:00:00:02")]);
+  assert.deepEqual(two.statuses, [0, 0, 0]);
+  assert.equal(two.store, `pve.lan = ${MAC} pve\n10.0.0.9 = a1:b2:c3:00:00:02 pve\n`);
+  assert.deepEqual(two.left, ["wake"], "no temporary file left behind");
+  assert.equal(wake([keep("10.0.0.9", MAC), keep("pve.lan", MAC), ["--forget", "--", "10.0.0.9"]]).store, `pve.lan = ${MAC} pve\n`);
+  assert.equal(wake(["--forget", "--", "10.0.0.9"]).status, 0, "nothing to forget is fine");
+});

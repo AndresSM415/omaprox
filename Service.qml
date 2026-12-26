@@ -89,6 +89,7 @@ Item {
   // token, which is what keeps the panel exactly as it was for one.
   readonly property var powerGuests: {
     var out = ({})
+    if (hostDown) return out
     for (var i = 0; i < guests.length; i++) {
       var key = Model.guestKey(guests[i])
       var exact = powerExact[key]
@@ -102,7 +103,7 @@ Item {
   // Whether the token may power the open node: Sys.PowerMgmt on its own path,
   // a separate grant from the guests'. Only ever Proxmox's exact answer, asked
   // on every refresh while the node is open.
-  readonly property bool powerNode: !!(selectedNode && powerExact[selectedKey] && powerExact[selectedKey].allowed)
+  readonly property bool powerNode: !!(!hostDown && selectedNode && powerExact[selectedKey] && powerExact[selectedKey].allowed)
   // The last action sent to a node, { key, action, uptime, at }, or null, and
   // whether the open node is still going down from it (see Model.nodeGoing).
   property var nodeSent: null
@@ -117,12 +118,37 @@ Item {
   // null. One at a time keeps every row's state readable and the answer to
   // "what is it doing" single.
   property var powerTask: null
+  // --- wake ----------------------------------------------------------------
+  // Polls in a row that found nobody at the host's address. One can be a blip;
+  // two is a host that is off, or a network that is not there.
+  property int missedPolls: 0
+  readonly property bool hostDown: missedPolls >= 2
+  // What it takes to turn hosts on, by host, as bin/omaprox-wake keeps it.
+  property var wakeStore: ({})
+  readonly property var wakeEntry: wakeStore[Api.hostName(host)] || null
+  property double wakeCheckedAt: 0
+  // When the running attempt began, 0 for none, and why the last one ended.
+  property double wakeStartedAt: 0
+  property string wakeProblem: ""
+  // What the panel offers: { name, waking, problem }, or null. Not while the
+  // host is restarting because it was told to.
+  readonly property var wake: {
+    if (!hostDown || !wakeEntry) return null
+    if (nodeSent && nodeSent.action === "reboot" && Date.now() - nodeSent.at < 600000) return null
+    return { name: wakeEntry.name, waking: wakeStartedAt > 0, problem: wakeProblem }
+  }
+
   // Which host and token power requests belong to. forgetPowerState() moves it
   // on, and every power answer checks it, so nothing sent with one host or
   // token is ever acted on, or followed up, with another.
   property int powerSession: 0
 
-  onHostChanged: root.forgetPowerState()
+  onHostChanged: {
+    root.forgetPowerState()
+    root.missedPolls = 0
+    root.wakeCheckedAt = 0
+    root.stopWaking("")
+  }
 
   // A node is selected through the same key channel as a guest, namespaced
   // with a "node/" prefix so the two can never collide.
@@ -250,6 +276,12 @@ Item {
   }
   property var webPages: ({})
 
+  readonly property string wakeStorePath: {
+    var xdg = Quickshell.env("XDG_CONFIG_HOME")
+    if (!xdg || xdg === "") xdg = Quickshell.env("HOME") + "/.config"
+    return xdg + "/omaprox/wake"
+  }
+
   function setting(name, fallback) {
     var value = settings ? settings[name] : undefined
     return value === undefined || value === null ? fallback : value
@@ -295,6 +327,7 @@ Item {
       powerGuests: powerGuests,
       powerTask: powerTask,
       powerNode: powerNode,
+      wake: wake,
       nodeGoing: nodeGoing
     }
   }
@@ -322,7 +355,7 @@ Item {
   Process {
     id: fileStat
     command: Api.statCommand([root.credentialsPath, root.defaultCaPath,
-      root.addressStorePath, root.webPageStorePath])
+      root.addressStorePath, root.webPageStorePath, root.wakeStorePath])
     stdout: StdioCollector { id: fileStatOut; waitForEnd: true }
     // stat exits 1 when a file is missing, which is a normal state here; what
     // it printed for the others is still right.
@@ -331,7 +364,7 @@ Item {
 
   function applyFileStat(stats) {
     var seen = {}
-    var paths = [credentialsPath, defaultCaPath, addressStorePath, webPageStorePath]
+    var paths = [credentialsPath, defaultCaPath, addressStorePath, webPageStorePath, wakeStorePath]
     for (var i = 0; i < paths.length; i++) {
       var st = stats[paths[i]] || null
       seen[paths[i]] = st ? st.signature : ""
@@ -367,6 +400,9 @@ Item {
     if (seen[webPageStorePath] !== fileSignatures[webPageStorePath]
         && !readStore(stats[webPageStorePath] || null, webPageRead, webPageStorePath, "webPages"))
       seen[webPageStorePath] = fileSignatures[webPageStorePath]
+    if (seen[wakeStorePath] !== fileSignatures[wakeStorePath]
+        && !readStore(stats[wakeStorePath] || null, wakeRead, wakeStorePath, "wakeStore"))
+      seen[wakeStorePath] = fileSignatures[wakeStorePath]
 
     fileSignatures = seen
   }
@@ -502,9 +538,21 @@ Item {
   Request { id: agentReq }
   Request { id: permReq }
   Request { id: exactReq }
+  Request { id: wakeInfoReq }
   Request { id: askReq }
   Request { id: powerReq }
   Request { id: taskReq }
+
+  Process {
+    id: wakeRead
+    property int max: 0
+    stdout: StdioCollector { id: wakeReadOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var text = String(wakeReadOut.text || "")
+      root.wakeStore = exitCode === 0 && Api.utf8Length(text) <= max
+        ? Api.parseWakeStore(text) : ({})
+    }
+  }
 
   // Uniform completion handling. `label` names the endpoint in any error the
   // panel surfaces; `assign` receives the unwrapped `data`.
@@ -832,7 +880,7 @@ Item {
     if (clusterReq.running) return
 
     root.refreshing = true
-    clusterReq.send(Api.clusterResourcesUrl(host), handle("cluster", function(data) {
+    var done = handle("cluster", function(data) {
       var split = Model.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
       root.guestsLeftOut = split.guestsLeftOut
@@ -846,11 +894,104 @@ Item {
       root.lastRefreshMs = Date.now()
       root.queueConfigs()
       if (Date.now() - root.powerPermsAt > 300000) root.fetchPermissions()
+      if (Date.now() - root.wakeCheckedAt > 600000) root.learnWake()
       // The open guest's or node's numbers come from its own endpoint, and
       // the cluster poll is the clock everything else runs on, so it drives
       // that too.
       if (root.selectedKey !== "") root.refreshSelectedStatus()
-    }, function() { root.refreshing = false }))
+    }, function() { root.refreshing = false })
+    clusterReq.send(Api.clusterResourcesUrl(host), function(exitCode, text, errorText) {
+      root.noteAnswer(exitCode)
+      done(exitCode, text, errorText)
+    })
+  }
+
+  // ------------------------------------------------------------- wake
+
+  // Any answer, a refusal included, means the host is on. Only these three say
+  // nobody is there: the name did not resolve, no connection, no reply.
+  function noteAnswer(exitCode) {
+    if (exitCode === 6 || exitCode === 7 || exitCode === 28) { root.missedPolls = root.missedPolls + 1; return }
+    if (root.wakeStartedAt > 0 && root.wakeEntry) flashStatus(root.wakeEntry.name + " is on")
+    root.missedPolls = 0
+    root.stopWaking("")
+  }
+
+  // Reads the node's Wake on LAN field while the host is there to ask, and
+  // keeps what it says: the address, or that the field was emptied. An error
+  // changes nothing. Both calls need only the auditor's rights.
+  function learnWake() {
+    if (wakeInfoReq.running || token === "" || host === "") return
+    var session = powerSession
+    root.wakeCheckedAt = Date.now()
+    wakeInfoReq.send(Api.clusterStatusUrl(host), function(exitCode, text) {
+      if (session !== root.powerSession || exitCode !== 0) return
+      var name = Api.answeringNode(Api.parseResponse(text).data)
+      var url = Api.nodeWakeUrl(root.host, name)
+      if (url === "") return
+      Qt.callLater(function() {
+        if (session !== root.powerSession) return
+        wakeInfoReq.send(url, function(code, answer) {
+          var response = Api.parseResponse(answer)
+          if (session !== root.powerSession || code !== 0 || !response.ok) return
+          root.keepWake(name, Api.wakeAddress(response.data))
+        })
+      })
+    })
+  }
+
+  function keepWake(name, mac) {
+    var known = root.wakeEntry
+    if (wakeStoreReq.running || (mac === "" ? !known : known && known.mac === mac && known.name === name)) return
+    wakeStoreReq.command = mac === "" ? [helperPath("omaprox-wake"), "--forget", "--", Api.hostName(host)]
+      : [helperPath("omaprox-wake"), "--remember", "--", Api.hostName(host), mac, name]
+    wakeStoreReq.running = true
+  }
+
+  Process { id: wakeStoreReq }
+
+  // Turns the host on. Nothing answers the signal, so it is repeated until the
+  // host does, or for five minutes: one sent while the machine is still
+  // powering off is lost.
+  function wakeHost() {
+    if (!wake || wakeStartedAt > 0) return
+    root.wakeProblem = ""
+    root.wakeStartedAt = Date.now()
+    wakeTimer.restart()
+  }
+
+  function stopWaking(problem) {
+    wakeTimer.stop()
+    root.wakeStartedAt = 0
+    root.wakeProblem = problem
+  }
+
+  Timer {
+    id: wakeTimer
+    interval: 10000
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: {
+      if (!root.wakeEntry) { root.stopWaking(""); return }
+      if (Date.now() - root.wakeStartedAt > 300000) {
+        root.stopWaking(root.wakeEntry.name + " did not wake up. Check that Wake-on-LAN is on in its BIOS")
+        return
+      }
+      if (wakeSendReq.running) return
+      wakeSendReq.command = [root.helperPath("omaprox-wake"), "--", Api.hostName(root.host), root.wakeEntry.mac]
+      wakeSendReq.running = true
+    }
+  }
+
+  Process {
+    id: wakeSendReq
+    onExited: function(exitCode) {
+      if (exitCode === 0 || root.wakeStartedAt === 0 || !root.wakeEntry) return
+      root.stopWaking(exitCode === 4
+        ? "This computer is not on " + root.wakeEntry.name + "'s network, so it cannot turn it on"
+        : exitCode === 3 ? "Cannot find " + Api.hostName(root.host) + " on this network"
+        : "Could not send the wake-up signal")
+    }
   }
 
   // ------------------------------------------------------- per-guest config
@@ -1301,7 +1442,7 @@ Item {
     repeat: true
     running: root.refreshing || root.statusRefreshing
     onTriggered: {
-      var slots = [clusterReq, statusReq, configReq, agentReq, permReq, exactReq, askReq, powerReq, taskReq]
+      var slots = [clusterReq, statusReq, configReq, agentReq, permReq, exactReq, askReq, powerReq, taskReq, wakeInfoReq]
       for (var i = 0; i < slots.length; i++) if (slots[i].running) slots[i].running = false
       root.refreshing = false
       root.statusRefreshing = false

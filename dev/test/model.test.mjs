@@ -289,3 +289,23 @@ test("node view: a POWER row only when the token may power the node", () => {
   assert.equal(power({ powerNode: true, nodeGoing: "shutdown" }).pending, "shutting down…");
   assert.equal(power({ powerNode: true, powerTask: { key: "node/pve", action: "reboot" } }).actions.length, 0);
 });
+
+test("wake: a host that is off leads the overview and takes over its own page", () => {
+  const node = { name: "pve", status: "online", cpu: 0.1, maxcpu: 4, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 5000 };
+  const wake = (over) => Object.assign({ name: "pve", waking: false, problem: "" }, over);
+  const rows = Model.buildRows(state({ guests: [guest()], nodes: [node], wake: wake() }));
+  assert.equal(rows[0].key, "wake");
+  assert.equal(rows[0].selectable, true);
+  assert.deepEqual(plain(rows[0].actions), [{ id: "wake", label: "Turn on" }]);
+  assert.equal(rows[0].pending, "pve is not answering");
+  const waking = Model.buildRows(state({ guests: [guest()], wake: wake({ waking: true }) }))[0];
+  assert.equal(waking.actions.length, 0, "no second press while waking");
+  assert.equal(waking.selectable, true, "the cursor stays on it");
+  assert.equal(Model.buildRows(state({ guests: [guest()], wake: wake({ problem: "why" }) }))[0].pending, "why");
+  assert.deepEqual(plain(Model.buildRows(state({ guests: [], nodes: [], wake: wake() })).map((r) => r.key)), ["wake"],
+    "after a restart with the host off, that is all there is");
+  const page = (over) => Model.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).filter((r) => r.kind === "power");
+  assert.deepEqual(plain(page({ wake: wake(), powerNode: true }).map((r) => r.key)), ["wake"], "instead of shut down");
+  assert.equal(page({ wake: wake({ name: "pve2" }) }).length, 0, "another host's page");
+  assert.equal(page({ nodeGoing: "reboot" })[0].pending, "rebooting…", "restarting, so nothing to turn on");
+});

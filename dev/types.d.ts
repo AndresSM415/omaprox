@@ -106,6 +106,8 @@ interface ModelState {
   powerTask?: { key: string; action: string } | null
   /** Whether the token may power the open node (Sys.PowerMgmt). */
   powerNode?: boolean
+  /** The host is not answering and can be woken (Api.parseWakeStore). */
+  wake?: { name: string; waking: boolean; problem: string } | null
   /** The action sent to the open node and still under way, or "". */
   nodeGoing?: string
 }

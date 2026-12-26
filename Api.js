@@ -765,6 +765,72 @@ function parseAddressStore(text) {
   return out;
 }
 
+// ---------------------------------------------------------------- wake
+
+// Turning a host on takes the address of its network card, which has to be
+// known before the host is off. Proxmox has a field for it ("MAC address for
+// Wake on LAN" in the node's options), so a filled-in field is both the address
+// and the owner saying this host may be woken.
+
+// The host as typed, without scheme or port: what bin/omaprox-wake files the
+// address under and looks up on the network.
+/** @param {string} host @returns {string} */
+function hostName(host) {
+  return normalizeHost(host).replace(/^https?:\/\//i, "").replace(/:\d+$/, "");
+}
+
+/** @param {string} host @returns {string} */
+function clusterStatusUrl(host) { return apiBase(host) + "/cluster/status"; }
+
+/** @param {string} host @param {string} node @returns {string} */
+function nodeWakeUrl(host, node) {
+  return PLAIN_NAME.test(String(node))
+    ? apiBase(host) + "/nodes/" + encodeURIComponent(node) + "/config?property=wakeonlan" : "";
+}
+
+// The node that answered, out of GET /cluster/status: the one at the address
+// Omaprox talks to, and so the one missing when that address goes quiet.
+/** @param {any} data @returns {string} */
+function answeringNode(data) {
+  if (!Array.isArray(data)) return "";
+  for (var i = 0; i < data.length; i++) {
+    var item = data[i];
+    if (item && item.type === "node" && Number(item.local) === 1 && PLAIN_NAME.test(String(item.name)))
+      return String(item.name);
+  }
+  return "";
+}
+
+var MAC_ADDRESS = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
+
+// The address out of the node's wakeonlan field, "" when it is not set. The
+// field may also name an interface and a broadcast address; those are about
+// one Proxmox node waking another, and where this computer sends is not
+// something for the server to say.
+/** @param {any} data @returns {string} */
+function wakeAddress(data) {
+  var parts = String((data && data.wakeonlan) || "").split(",");
+  for (var i = 0; i < parts.length; i++) {
+    var value = parts[i].trim().replace(/^mac=/, "");
+    if (MAC_ADDRESS.test(value)) return value.toLowerCase();
+  }
+  return "";
+}
+
+// The `host = mac name` lines bin/omaprox-wake keeps in ~/.config/omaprox/wake.
+/** @param {string} text @returns {Record<string, {mac: string, name: string}>} */
+function parseWakeStore(text) {
+  /** @type {Record<string, {mac: string, name: string}>} */
+  var out = Object.create(null);
+  var lines = String(text || "").split("\n");
+  for (var i = 0; i < lines.length; i++) {
+    var entry = lines[i].match(/^\s*([^\s=#]+)\s*=\s*(\S+)\s+(\S+)\s*$/);
+    if (entry && MAC_ADDRESS.test(entry[2]) && PLAIN_NAME.test(entry[3]))
+      out[entry[1]] = { mac: entry[2].toLowerCase(), name: entry[3] };
+  }
+  return out;
+}
+
 // The full picture: the address to use, and whether anything real backed it
 // up. `known: false` means every source came up empty and this is the guest's
 // own name, offered as a last resort rather than confirmed to reach anything —
