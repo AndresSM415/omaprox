@@ -5,6 +5,7 @@ import "core"
 import "console"
 import "power"
 import "wake"
+import "setup"
 import "core/address.mjs" as Address
 import "core/transport.mjs" as Transport
 import "core/format.mjs" as Format
@@ -105,6 +106,7 @@ Item {
   readonly property HostWake wake: HostWake { service: root }
   readonly property Consoles consoles: Consoles { service: root }
   readonly property LocalFiles files: LocalFiles { service: root }
+  readonly property Setup setup: Setup { service: root }
 
   // --- reach ---------------------------------------------------------------
   // Polls in a row that found nobody at the host's address. One can be a blip;

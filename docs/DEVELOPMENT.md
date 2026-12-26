@@ -136,6 +136,17 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   showing, `currentRow` still named a row, so `s` right after opening started
   the first guest and `F` reset it. Everything that acts goes through
   `Panel.cursorRow` and `actionGuest`; `currentRow` is only a place in the list.
+- **A connection is tried before it is kept** (0.4.0). `bin/omaprox-setup` gets
+  the token on stdin, sends it only to a server whose certificate checks out
+  (the CA just pasted, the saved one, or the system's), and writes nothing
+  until Proxmox has accepted it, so a bad paste cannot lose a setup that
+  worked. What was pasted is untrusted text: `setup.mjs` picks an address, a
+  token and a certificate out of it, each by its own grammar, and the helper
+  checks them again. The paste is capped at 16 KB and two seconds.
+- **Commands for a root shell are plain** (0.4.0). One `pveum` a line, no
+  script, so whoever pastes them can read them all. The token's name goes into
+  them only if it cannot end its quotes (`TOKEN_ID`), and no command removes or
+  replaces a token, which another computer may be using.
 - **A change handler does not read a binding on the same change** (0.4.0).
   `onCursorIndexChanged` ran before `actionGuest` had moved on, so the check
   that drops a question about another guest compared it with the old one and
@@ -315,6 +326,8 @@ power/          permissions, the actions, PowerActions.qml (Pve.power), its row
 wake/           Wake-on-LAN, HostWake.qml (Pve.wake)
 console/        commands and web pages, Consoles.qml (Pve.consoles)
 search/         the filter
+setup/          connecting: the commands, reading back what they print, the page
+                and its pieces, Setup.qml (Pve.setup)
 ui/             rows and marks that belong to no one feature
 bin/            the helpers that ask in a terminal or send the wake-up signal
 dev/            checks and tests; nothing in it ships

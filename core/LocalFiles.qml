@@ -28,7 +28,7 @@ Item {
     repeat: true
     running: service.awake
     triggeredOnStart: true
-    onTriggered: if (!fileStat.running) fileStat.running = true
+    onTriggered: files.check()
   }
 
   Process {
@@ -40,6 +40,9 @@ Item {
     // it printed for the others is still right.
     onExited: files.applyStat(Files.parseFileStat(fileStatOut.text))
   }
+
+  // Looks now, for whoever has just written one of them.
+  function check() { if (!fileStat.running) fileStat.running = true }
 
   function applyStat(stats) {
     var seen = {}

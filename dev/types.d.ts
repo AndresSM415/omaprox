@@ -126,7 +126,7 @@ interface NodeMeter {
 
 /**
  * One line of the panel. `kind` picks the delegate that draws it (guest, node,
- * meter, kv, note); the other fields belong to some kinds and not others.
+ * meter, kv, note, power, setup); the other fields belong to some kinds and not others.
  * flatten() adds section, sectionTitle and index.
  */
 interface Row {

@@ -48,9 +48,25 @@ omarchy plugin update io.github.andressm415.omaprox && omarchy restart shell
 
 ## Connect your cluster
 
-Three steps: create a token in Proxmox, write it to a file, and trust the
-cluster's certificate. Until they are done the panel shows exactly which one
-is missing.
+Click the bar icon. Until something is connected, the panel is the setup:
+
+1. **Choose what the token may do.** *Look only* cannot change anything on your
+   Proxmox. *Power buttons* adds start, shut down, reboot and suspend, and the
+   host's own reboot and shut down if you switch that on.
+2. **Copy the commands** (`c`) and run them on Proxmox as root: in its web page,
+   click your host, then *Shell*. They are the ones explained below, one plain
+   command a line.
+3. **Copy everything they printed** and press `v`. Omaprox picks the address,
+   the token and the certificate out of it. Press Enter to connect.
+
+Nothing is saved until Proxmox has accepted the token, over a connection that
+its certificate proves is yours. The token goes to `~/.config/omaprox/token`,
+readable only by you, and the certificate next to it.
+
+Press `e` in the panel to come back: to add or take away the power buttons, or
+to connect to another Proxmox. The one in use stays until the new one works.
+
+The rest of this section does the same by hand.
 
 Commands marked **on the Proxmox host** run there as root, over SSH or in the
 node's *Shell* in the Proxmox web page. The rest run on your own computer.
@@ -107,8 +123,8 @@ scp root@pve01.lan:/etc/pve/pve-root-ca.pem ~/.config/omaprox/
 
 It is picked up from there by itself, and it keeps working when Proxmox
 renews the node's certificate. Until it is there the panel shows this command
-with your host filled in, and Enter copies it. Without SSH to the node, run
-`cat /etc/pve/pve-root-ca.pem` in its *Shell* and save the output to that path.
+with your host filled in, and Enter copies it. Without SSH to the node, choose
+*Paste it here instead* and paste what `cat /etc/pve/pve-root-ca.pem` prints.
 
 A node behind a certificate from a public CA (ACME, or a reverse proxy)
 needs nothing: the system's trusted CAs cover it. One signed by your own CA:
@@ -134,6 +150,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `/` | search by name, vmid, node or OS |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
 | `r` | refresh now |
+| `e` | setup: what the token may do, or another Proxmox |
 | `Tab` | move to the next bar panel |
 
 The panel keeps polling on its own schedule while it is open. Rows update in
@@ -188,7 +205,8 @@ read-only token, the panel stays exactly as described above.
 
 ### Set it up
 
-Three separate rights, each optional. All of these run **on the Proxmox host**.
+Press `e` in the panel, choose *Power buttons*, and it gives you the commands
+for your token. By hand, these are three separate rights, each optional. All of these run **on the Proxmox host**.
 
 **Guests** — start, shut down, reboot, suspend and resume:
 

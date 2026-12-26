@@ -15,6 +15,7 @@ import "views.mjs" as Views
 import "."
 import "cluster"
 import "power"
+import "setup"
 import "ui"
 
 Panel {
@@ -124,7 +125,7 @@ Panel {
   //
   // The list views keep theirs: there, the cursor picks which guest every
   // action applies to.
-  readonly property bool cursorMeaningful: !inGuest && !inNode
+  readonly property bool cursorMeaningful: !inGuest && !inNode && !inSetup
 
 
   // On screen, the closing fade included. A closed panel keeps no rows and no
@@ -133,7 +134,7 @@ Panel {
 
   readonly property var rows: {
     if (!showing || !Pve.credentialsLoaded) return []
-    if (!Pve.configured) return setupRows()
+    if (inSetup) return setupRows()
     // Nothing else can load until the certificate verifies, and a list left
     // over from before would look current when it is not.
     if (Pve.tlsUntrusted) return tlsRows()
@@ -217,54 +218,44 @@ Panel {
   // the detail view, or in a list the one the cursor is on.
   readonly property var actionGuest: guestChosen()
 
-  // What is missing, in the order you have to fix it. A panel that says
-  // "not configured" and stops is a panel you have to go read a README for.
+  // Setting up is one row that fills the panel (setup/SetupPage.qml): while
+  // nothing is connected, and when opened by hand to change what is.
+  readonly property bool inSetup: Pve.credentialsLoaded && (!Pve.configured || Pve.setup.editing)
+  onInSetupChanged: if (!inSetup) takeKeys()
+
   function setupRows() {
-    var steps = []
-    var hasHost = Pve.host !== ""
-    var hasToken = Pve.token !== ""
+    return [{ kind: "setup", key: "setup", selectable: false, section: "", sectionTitle: "", index: 0 }]
+  }
 
-    steps.push({
-      kind: "note", key: "setup-host", selectable: false,
-      name: !hasHost ? "1.  Set \"host\" for this widget in shell.json, e.g. \"pve01.lan\""
-        : Pve.hostError !== "" ? "✗  " + Pve.hostError
-        : "✓  Host: " + Address.normalizeHost(Pve.host)
-    })
-    steps.push({
-      kind: "note", key: "setup-token", selectable: false,
-      name: hasToken ? "✓  Token loaded from " + Pve.credentialsPath
-        : "2.  Put a token in " + Pve.credentialsPath
-    })
-    if (!hasToken)
-      steps.push({ kind: "note", key: "setup-example", selectable: false,
-        name: "user@pam!omarchy=00000000-0000-0000-0000-000000000000" })
-    // Only when it is something other than the plain absence already stated by
-    // step 2 — repeating "there is no file" under "put a file here" is noise.
-    if (Pve.credentialError !== "" && hasToken)
-      steps.push({ kind: "note", key: "setup-error", selectable: false, name: Pve.credentialError })
-    if (Pve.credentialWarning !== "")
-      steps.push({ kind: "note", key: "setup-perms-warning", name: Pve.credentialWarning,
-        copy: "chmod 600 " + Pve.credentialsPath })
-    steps.push({
-      kind: "note", key: "setup-perms", selectable: false,
-      name: "The token needs only VM.Audit, Sys.Audit and Datastore.Audit — the stock PVEAuditor role. A token that cannot stop a guest cannot stop one by accident."
-    })
-    // Selectable on purpose: Enter or a click opens the full guide, so the
-    // panel can stay the short version of the instructions.
-    steps.push({
-      kind: "note", key: "setup-readme",
-      name: "Full setup guide in the README — github.com/AndresSM415/omaprox",
-      link: "https://github.com/AndresSM415/omaprox"
-    })
+  // Which field of the form takes the keys, "" for none: then the page does.
+  function setupField(name) {
+    Pve.setup.field = name
+    if (name === "") takeKeys()
+  }
 
-    var rows = []
-    for (var i = 0; i < steps.length; i++) {
-      steps[i].section = "SETUP"
-      steps[i].sectionTitle = i === 0 ? "SETUP" : ""
-      steps[i].index = i
-      rows.push(steps[i])
-    }
-    return rows
+  function setupKey(t) {
+    var setup = Pve.setup
+    if (setup.onlyCa && (t === "1" || t === "2" || t === "3")) return
+    if (t === "1") setup.power = false
+    else if (t === "2") setup.power = true
+    else if (t === "3") { if (setup.power) setup.withHost = !setup.withHost }
+    else if (t === "c") { setup.begun = true; Pve.consoles.copy(setup.commands, "the commands. Now paste them on Proxmox") }
+    else if (t === "n") { if (setup.connecting) setup.anotherToken(); else setup.open(true) }
+    else if (t === "r") Pve.files.check()
+    else if (t === "enter" && !setup.connecting) checkRights()
+    else if (!setup.connecting) return
+    // Ctrl+V arrives here as the character it stands for.
+    else if (t === "v" || t === "\u0016") setup.paste()
+    else if (t === "a") setup.field = "address"
+    else if (t === "t") setup.field = "token"
+    else if (t === "enter") { takeKeys(); setup.connect() }
+  }
+
+  // Asks Proxmox again what the token may do, for the page that changes it.
+  function checkRights() {
+    Pve.power.fetchPermissions()
+    Pve.refresh()
+    Pve.setup.say("Asked Proxmox again", false)
   }
 
   // The certificate did not verify. The usual cause is a stock Proxmox, whose
@@ -292,6 +283,7 @@ Panel {
       steps.push({ kind: "note", key: "tls-command", name: command, copy: command })
       steps.push({ kind: "note", key: "tls-pickup", selectable: false,
         name: "Omaprox picks it up from there by itself. Signed by your own CA instead? Point \"caCert\" at its PEM file." })
+      steps.push({ kind: "note", key: "tls-paste", name: "No SSH? Paste it here instead", setup: true })
     }
     steps.push({
       kind: "note", key: "tls-readme",
@@ -313,7 +305,7 @@ Panel {
   // are or how to leave.
   readonly property string heroTitle: {
     if (filtering || filter !== "") return "Search"
-    if (!Pve.configured) return "Omaprox"
+    if (inSetup) return "Omaprox"
     var node = Pve.selectedNode
     if (inNode && node) return node.name
     var guest = Pve.selectedGuest
@@ -324,7 +316,7 @@ Panel {
 
   readonly property string heroMeta: {
     if (!Pve.credentialsLoaded) return "Reading the token file"
-    if (!Pve.configured) return "Not configured yet"
+    if (inSetup) return !Pve.configured ? "Connect your Proxmox" : Pve.setup.onlyCa ? "Trust its certificate" : Pve.setup.replacing ? "Connect to another" : "What the token may do"
     if (filtering || filter !== "")
       return (matchCount === 0 ? "no matches" : matchCount + " matching")
         + "  ·  esc to leave search"
@@ -344,7 +336,7 @@ Panel {
   }
 
   readonly property string heroDetail: {
-    if (!Pve.configured) return "SETUP"
+    if (inSetup) return "SETUP"
     var node = Pve.selectedNode
     if (inNode && node) return Pve.hostDown ? "NO ANSWER" : String(node.status || "").toUpperCase()
     var guest = Pve.selectedGuest
@@ -619,6 +611,7 @@ Panel {
     if (!row) return
     if (row.kind === "note") {
       if (row.copy) Pve.consoles.copy(row.copy, "command")
+      else if (row.setup) Pve.setup.openForCertificate()
       else if (row.link) Pve.consoles.openUrl(row.link)
       return
     }
@@ -785,7 +778,14 @@ Panel {
     // A question goes with the panel that asked it: when that closes, or when
     // the panel opens on another monitor.
     if (opened || Pve.openPanels === 0) Pve.power.cancel()
-    if (!opened) return
+    if (!opened) {
+      if (Pve.setup.editing && !Pve.setup.begun) Pve.setup.close()
+      Pve.setup.leftAt = Date.now()
+      return
+    }
+    // Setting up means going to Proxmox and back, so it is still open then. Not
+    // much later: that is someone who wants their guests.
+    if (Pve.setup.editing && Date.now() - Pve.setup.leftAt > 900000) Pve.setup.close()
     cursorActive = false
     cursorIndex = 0
     cursorKey = ""
@@ -868,6 +868,7 @@ Panel {
         hostError: Pve.hostError,
         credentialWarning: Pve.credentialWarning,
         configured: Pve.configured,
+        setup: root.inSetup ? { ready: Pve.setup.ready, hasToken: Pve.setup.tokenOk, hasCertificate: Pve.setup.caOk, note: Pve.setup.note } : null,
         refreshing: Pve.refreshing,
         lastError: Pve.lastError,
         lastRefreshMs: Pve.lastRefreshMs,
@@ -986,7 +987,7 @@ Panel {
           + list.contentHeight + legend.implicitHeight
         // The filter field owns the keyboard while it is up; without this it
         // would fight the panel's own bindings.
-        blocked: root.filtering
+        blocked: root.filtering || (root.inSetup && Pve.setup.field !== "")
 
         HoverHandler { onPointChanged: if (hovered) root.pointerMoved(point.scenePosition) }
 
@@ -1000,6 +1001,7 @@ Panel {
           // A readout has no cursor to move, but left is still how you get out
           // of one — it is the drill-down axis rather than cursor movement, and
           // swallowing the whole signal took `h`'s arrow twin with it.
+          if (root.inSetup) { if (dx !== 0) root.setupKey(dx > 0 ? "2" : "1"); return }
           if (!root.cursorMeaningful) {
             if (dx < 0) root.goBack()
             return
@@ -1010,18 +1012,24 @@ Panel {
         onActivateRequested: {
           // The guest view has no cursor, but a question can still be waiting.
           if (root.enterAnswers()) return
+          if (root.inSetup) { root.setupKey("enter"); return }
           if (root.cursorActive) root.activateCursor()
         }
         // Escape unwinds one level before it closes the panel, so it is never a
         // choice between losing your place and losing the panel.
         onCloseRequested: {
           if (Pve.power.question) { Pve.power.cancel(); return }
+          if (Pve.setup.editing) { Pve.setup.close(); return }
           if (!root.goBack()) root.close()
         }
-        onTabRequested: function(direction) { root.switchPanel(direction) }
+        onTabRequested: function(direction) {
+          if (root.inSetup && Pve.setup.connecting) root.setupField("address")
+          else root.switchPanel(direction)
+        }
         // `x` and Delete come here and not to onTextKey: no answer either.
         onDeleteRequested: Pve.power.cancel()
         onTextKey: function(t) {
+          if (root.inSetup) { root.setupKey(t); return }
           // Only what is on screen can be answered, and any key that is not an
           // answer closes the question and does nothing else: words meant for
           // another window must not add up to a yes.
@@ -1053,6 +1061,7 @@ Panel {
           else if (t === "c") root.copyCurrent()
           else if (t === "F") root.resetGuest()
           else if (t === "p") root.togglePin()
+          else if (t === "e") Pve.setup.open(false)
           else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
         }
 
@@ -1201,7 +1210,11 @@ Panel {
           // line with its meaning on the next ("p" / "pin").
           text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
           readonly property string hints: {
-            if (!Pve.configured) return "r retry   esc close"
+            if (root.inSetup) {
+              if (Pve.setup.field !== "") return "tab next   ctrl+v paste   ⏎ connect   esc done typing"
+              return (Pve.setup.onlyCa ? "" : "1/2 choose   ") + "c copy" + (Pve.setup.connecting ? "   v paste   a address   t token   ⏎ connect" : "   ⏎ check   n start over")
+                + (Pve.setup.editing ? "   esc back" : "   esc close")
+            }
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
             if (Pve.power.question)
               return (Pve.power.question.view === "node" ? "y" : "⏎/y") + (root.sAnswers ? "/s " : " ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   n/esc cancel"
@@ -1222,7 +1235,7 @@ Panel {
             return "j/k move   ⏎ stats   t console   o web"
               + (root.canReset ? "   F reset" : "")
               + (Pve.power.guestCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
-              + "   p pin   r refresh"
+              + "   p pin   e setup   r refresh"
           }
           color: root.dim
           font.family: root.fontFamily
@@ -1304,10 +1317,10 @@ Panel {
               CursorSurface {
                 width: parent.width
                 height: rowLoader.implicitHeight
-                hasCursor: root.cursorActive && root.cursorIndex === rowItem.index
+                hasCursor: root.cursorActive && root.cursorIndex === rowItem.index && rowItem.rowData.kind !== "setup"
                 // Link rows stay painted as selected: a permanent affordance
                 // that the row is actionable, independent of the cursor.
-                current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy))
+                current: !!(rowItem.rowData && (rowItem.rowData.link || rowItem.rowData.copy || rowItem.rowData.setup))
 
                 Loader {
                   id: rowLoader
@@ -1319,6 +1332,7 @@ Panel {
                     case "meter": return meterComponent
                     case "kv": return kvComponent
                     case "power": return powerComponent
+                    case "setup": return setupComponent
                     }
                     return noteComponent
                   }
@@ -1359,4 +1373,5 @@ Panel {
   Component { id: kvComponent; KvRow { panel: root } }
   Component { id: noteComponent; NoteRow { panel: root } }
   Component { id: powerComponent; PowerRow { panel: root } }
+  Component { id: setupComponent; SetupPage { panel: root } }
 }
