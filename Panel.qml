@@ -1019,6 +1019,8 @@ Panel {
           if (!root.goBack()) root.close()
         }
         onTabRequested: function(direction) { root.switchPanel(direction) }
+        // `x` and Delete come here and not to onTextKey: no answer either.
+        onDeleteRequested: Pve.power.cancel()
         onTextKey: function(t) {
           // Only what is on screen can be answered, and any key that is not an
           // answer closes the question and does nothing else: words meant for
