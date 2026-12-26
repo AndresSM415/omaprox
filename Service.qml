@@ -81,19 +81,29 @@ Item {
   // after a refusal; null until then, which offers nothing.
   property var powerPerms: null
   property double powerPermsAt: 0
+  // Proxmox's own answer for single guests, { allowed, at } by guest key. The
+  // newer of this and the list above decides: the list can only guess at a
+  // guest closed off with NoAccess (see Api.hasPrivilege).
+  property var powerExact: ({})
   // The guests the token may power, by guest key. Empty for a read-only
   // token, which is what keeps the panel exactly as it was for one.
   readonly property var powerGuests: {
     var out = ({})
-    if (!powerPerms) return out
-    for (var i = 0; i < guests.length; i++)
-      if (Api.hasPrivilege(powerPerms, guests[i].vmid, guests[i].pool || "", "VM.PowerMgmt"))
-        out[Model.guestKey(guests[i])] = true
+    for (var i = 0; i < guests.length; i++) {
+      var key = Model.guestKey(guests[i])
+      var exact = powerExact[key]
+      if (exact && exact.at >= powerPermsAt ? exact.allowed
+          : Api.hasPrivilege(powerPerms, guests[i].vmid, guests[i].pool || "", "VM.PowerMgmt"))
+        out[key] = true
+    }
     return out
   }
   readonly property int powerCount: Object.keys(powerGuests).length
-  // An action waiting for Enter: { key, action, name, view }, or null.
+  // An action waiting for a yes: { key, action, name, view, since }, or null.
   property var powerConfirm: null
+  // A yes that comes faster than this is the gesture that asked, a double
+  // click or a key bounce, and not an answer to the question.
+  readonly property int powerConfirmDelayMs: 400
   // The one action in flight: { key, action, name, node, upid, startedMs }, or
   // null. One at a time keeps every row's state readable and the answer to
   // "what is it doing" single.
@@ -480,6 +490,8 @@ Item {
   Request { id: configReq }
   Request { id: agentReq }
   Request { id: permReq }
+  Request { id: exactReq }
+  Request { id: askReq }
   Request { id: powerReq }
   Request { id: taskReq }
 
@@ -563,6 +575,31 @@ Item {
     })
   }
 
+  // Asks about one guest and records the answer. `done(allowed, reason)` runs
+  // only if the host and token are still the ones that asked.
+  function askPermission(request, guest, done) {
+    var session = powerSession
+    var key = Model.guestKey(guest)
+    return request.send(Api.permissionsUrl(host, guest.vmid), function(exitCode, text, errorText) {
+      if (session !== root.powerSession) return
+      if (exitCode !== 0) { done(false, root.curlFailure(exitCode, errorText)); return }
+      var response = Api.parseResponse(text)
+      if (!response.ok) { done(false, response.error); return }
+      var allowed = Api.holdsOnGuest(response.data, guest.vmid, "VM.PowerMgmt")
+      var next = Object.assign({}, root.powerExact)
+      next[key] = { allowed: allowed, at: Date.now() }
+      root.powerExact = next
+      done(allowed, allowed ? "" : "the token may not power this guest")
+    })
+  }
+
+  // The open guest is asked about on every poll, so a grant made or taken
+  // away in Proxmox shows within one refresh.
+  function refreshSelectedPermission() {
+    if (!selectedGuest || exactReq.running || token === "" || host === "") return
+    askPermission(exactReq, selectedGuest, function() {})
+  }
+
   // A new token, a new host or a rejected token: whatever was allowed before
   // is not known to be allowed now. An action in flight stops being watched:
   // its answer and its task belong to the old host and token, so following
@@ -571,6 +608,7 @@ Item {
     root.powerSession = root.powerSession + 1
     root.powerPerms = null
     root.powerPermsAt = 0
+    root.powerExact = ({})
     root.powerConfirm = null
     if (root.powerTask) {
       var task = root.powerTask
@@ -613,7 +651,8 @@ Item {
       return
     }
     if (Model.powerNeedsConfirm(action)) {
-      root.powerConfirm = { key: Model.guestKey(guest), action: action, name: guest.name, view: view }
+      root.powerConfirm = { key: Model.guestKey(guest), action: action, name: guest.name, view: view,
+                            since: Date.now() }
       return
     }
     root.powerConfirm = null
@@ -622,8 +661,8 @@ Item {
 
   function confirmPower() {
     var pending = powerConfirm
+    if (!pending || Date.now() - pending.since < powerConfirmDelayMs) return
     root.powerConfirm = null
-    if (!pending) return
     var guest = guestByKey(pending.key)
     // Checked again: the guest may have changed state while the question sat.
     if (guest && powerActionsFor(guest, pending.view).indexOf(pending.action) >= 0)
@@ -636,10 +675,21 @@ Item {
 
   function runPower(guest, action) {
     var url = Api.powerUrl(host, guest.node, guest.type, guest.vmid, action)
-    if (url === "" || powerReq.running || powerTask) return
+    if (url === "" || askReq.running || powerReq.running || powerTask) return
     var task = { key: Model.guestKey(guest), action: action, name: guest.name,
                  node: guest.node, upid: "", startedMs: Date.now() }
     root.powerTask = task
+    // The list may have guessed, and a grant may have gone since: nothing is
+    // sent until Proxmox has said yes for this guest.
+    var asked = askPermission(askReq, guest, function(allowed, reason) {
+      if (root.powerTask !== task) return
+      if (allowed) root.sendPower(url, task)
+      else root.finishPower(false, reason)
+    })
+    if (!asked) root.powerTask = null
+  }
+
+  function sendPower(url, task) {
     var session = powerSession
     var sent = powerReq.send(url, function(exitCode, text, errorText) {
       if (session !== root.powerSession) return
@@ -829,7 +879,10 @@ Item {
   // share the single request slot.
   function refreshSelectedStatus() {
     if (selectedNode) refreshNodeStatus()
-    else refreshGuestStatus()
+    else {
+      refreshGuestStatus()
+      refreshSelectedPermission()
+    }
   }
 
   function refreshNodeStatus() {
@@ -1191,7 +1244,7 @@ Item {
     repeat: true
     running: root.refreshing || root.statusRefreshing
     onTriggered: {
-      var slots = [clusterReq, statusReq, configReq, agentReq, permReq, powerReq, taskReq]
+      var slots = [clusterReq, statusReq, configReq, agentReq, permReq, exactReq, askReq, powerReq, taskReq]
       for (var i = 0; i < slots.length; i++) if (slots[i].running) slots[i].running = false
       root.refreshing = false
       root.statusRefreshing = false

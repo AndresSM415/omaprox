@@ -877,6 +877,7 @@ Panel {
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
+        if (pve.powerConfirm && t === "y") { pve.confirmPower(); return }
         if (t === "/") { root.filtering = true; Qt.callLater(function() { filterField.forceActiveFocus() }) }
         // A manual refresh also re-reads what the token may do, so a grant or
         // revoke in Proxmox shows up without waiting for the next check.
@@ -1038,7 +1039,7 @@ Panel {
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           if (pve.powerConfirm)
-            return "⏎ " + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
+            return "⏎/y " + Model.powerWords(pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
           // "web" rather than "web ui": with a page pinned to the guest this
           // key stops going to Proxmox, and a legend still promising the
           // Proxmox UI would be describing the behaviour it replaced.

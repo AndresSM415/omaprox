@@ -104,6 +104,12 @@ that does.
     `/tmp` path.
 - **Power actions** appear only when the token holds `VM.PowerMgmt`, ask before
   stopping or pausing a guest, and are never reachable over IPC.
+  - *Where:* `Service.askPermission` asks Proxmox about the exact guest before
+    every action and `Service.sendPower` runs only on its yes;
+    `Service.confirmPower` ignores an answer given within
+    `powerConfirmDelayMs`; `Api.powerUrl` builds URLs for the five endpoints in
+    `Api.POWER_ENDPOINTS` alone. The `IpcHandler` in `Panel.qml` has no power
+    function.
 - **Nothing shipped triggers a baseline review capability:**
   - no install scripts, packages or services;
   - no non-negated mention of `sudo`, `pkexec`, `systemctl` or `systemd-run`

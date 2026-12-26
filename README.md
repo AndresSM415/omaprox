@@ -162,8 +162,11 @@ read-only token, the panel stays exactly as described above.
 - **In a guest's view**, a POWER section adds suspend and resume for VMs
   (`z`). Containers have neither: Proxmox still marks them experimental.
 - **Anything that can lose work asks once.** Shut down, reboot and suspend
-  wait for Enter or the confirm button; Esc, moving the cursor or closing the
-  panel cancels. Start and resume run at once.
+  wait for Enter, `y` or the confirm button, and ignore an answer in the first
+  0.4 seconds, so a double click cannot confirm. Esc, moving the cursor or
+  closing the panel cancels. Start and resume run at once.
+- Just before anything is sent, Omaprox asks Proxmox whether the token may
+  power that exact guest, and sends nothing unless the answer is yes.
 - While an action runs, the guest's light turns to your theme's accent and
   its row says so. One action runs at a time; the result appears in the
   status line, with Proxmox's own message if it failed.
@@ -181,8 +184,8 @@ pveum acl modify /vms --tokens 'root@pam!omaprox' --roles OmaproxPower
 
 Or in the web UI: *Datacenter → Permissions → Roles → Create* with only
 `VM.PowerMgmt`, then *Permissions → Add → API Token Permission* as in step 1.
-The panel picks the change up within five minutes, or at once when you press
-`r`. Remove the grant and the buttons go with it; Proxmox checks every
+The list picks the change up within five minutes, or at once when you press
+`r`; an open guest's view, at its next refresh. Remove the grant and the buttons go with it; Proxmox checks every
 request either way.
 
 ## Consoles

@@ -92,6 +92,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   `Api.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
   and never reachable over IPC. Proxmox enforces the permission on every
   request regardless.
+- **The exact guest is asked about before anything is sent** (0.4.0, from #11).
+  The full permission list leaves out paths where the token has nothing, so a
+  guest closed off with NoAccess under a grant on `/vms` looks like one that
+  inherits it. `?path=/vms/<vmid>` has Proxmox work it out
+  (`Api.holdsOnGuest`). The list decides which rows show buttons; only the
+  exact answer lets an action go.
 - **Power answers belong to the host and token that sent them** (0.4.0). A
   new host or token, or a rejected one, moves `powerSession` on; the action,
   its task polling and the permissions fetch each drop an answer from an older

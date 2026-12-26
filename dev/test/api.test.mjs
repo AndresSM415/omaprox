@@ -255,6 +255,23 @@ test("permissions: only propagating entries above the guest count", () => {
   assert.equal(Api.hasPrivilege(null, 5, "", "VM.PowerMgmt"), false);
 });
 
+test("permissions: one guest's exact answer, as Proxmox works it out", () => {
+  assert.equal(Api.permissionsUrl("pve", 100), "https://pve:8006/api2/json/access/permissions?path=%2Fvms%2F100");
+  // The number is the propagate flag: 0 still means the privilege is held.
+  assert.equal(Api.holdsOnGuest({ "/vms/100": { "VM.PowerMgmt": 0 } }, 100, "VM.PowerMgmt"), true);
+  // What a PVEAuditor token gets back, measured.
+  const auditor = { "/vms/100": { "VM.Audit": 1, "Sys.Audit": 1, "Datastore.Audit": 1 } };
+  assert.equal(Api.holdsOnGuest(auditor, 100, "VM.PowerMgmt"), false);
+  // NoAccess on the guest: Proxmox leaves the path out. The list can only
+  // guess from /vms; the exact answer is a plain no.
+  assert.equal(Api.hasPrivilege({ "/vms": { "VM.PowerMgmt": 1 } }, 100, "", "VM.PowerMgmt"), true);
+  assert.equal(Api.holdsOnGuest({}, 100, "VM.PowerMgmt"), false);
+  assert.equal(Api.holdsOnGuest({ "/vms/101": { "VM.PowerMgmt": 1 } }, 100, "VM.PowerMgmt"), false, "another guest");
+  for (const bad of [null, undefined, [], "x", { "/vms/100": "VM.PowerMgmt" }, { "/vms/100": null }])
+    assert.equal(Api.holdsOnGuest(bad, 100, "VM.PowerMgmt"), false, JSON.stringify(bad));
+  assert.equal(Api.holdsOnGuest({ "/vms/100": { toString: 1 } }, 100, "constructor"), false);
+});
+
 test("power URLs: only known actions on plain guests become URLs", () => {
   assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
   assert.equal(Api.powerUrl("pve", "n_1.lan", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n_1.lan/lxc/105/status/shutdown");

@@ -214,11 +214,13 @@ function agentInterfacesUrl(host, node, vmid) {
   );
 }
 
-// What the token may do, at every path where it may do anything. Any token
-// may ask about itself; nothing beyond authentication is needed.
-/** @param {string} host @returns {string} */
-function permissionsUrl(host) {
-  return apiBase(host) + "/access/permissions";
+// What the token may do, at every path where it may do anything, or on one
+// guest alone when its vmid is given. Any token may ask about itself; nothing
+// beyond authentication is needed.
+/** @param {string} host @param {number|string} [vmid] @returns {string} */
+function permissionsUrl(host, vmid) {
+  return apiBase(host) + "/access/permissions"
+    + (vmid === undefined ? "" : "?path=" + encodeURIComponent("/vms/" + vmid));
 }
 
 // The only status endpoints Omaprox ever POSTs to. An action is looked up
@@ -349,9 +351,13 @@ function normalizeWebUrl(value) {
 // An entry for the guest's own path is the answer as it stands. Proxmox has
 // already folded in inheritance and any NoAccess there, so an empty entry
 // means none at all. Without one, the guest has whatever propagates down from
-// `/`, `/vms` or its pool. Proxmox checks again on every request, so a wrong
-// answer here can only show a button the server then refuses; it can never
-// grant anything.
+// `/`, `/vms` or its pool.
+//
+// That last step is a guess in one case: Proxmox leaves out every path where
+// the token has nothing, so a guest closed off with NoAccess looks like one
+// that inherits. This is for the list, where asking about each guest would be
+// a request apiece; holdsOnGuest() reads the exact answer, and is asked before
+// anything is sent.
 /** @param {Record<string, Record<string, unknown>>|null} perms @param {number|string} vmid @param {string} pool @param {string} priv @returns {boolean} */
 function hasPrivilege(perms, vmid, pool, priv) {
   if (!perms || typeof perms !== "object") return false;
@@ -367,6 +373,18 @@ function hasPrivilege(perms, vmid, pool, priv) {
     if (propagates === 1 || propagates === true || propagates === "1") return true;
   }
   return false;
+}
+
+// The same question put to Proxmox about one guest (permissionsUrl with a
+// vmid). It works out inheritance, pools, NoAccess and the token's own
+// separation, and answers { path: { privilege: propagate } }: listed at all
+// means held, whatever the propagate flag says.
+/** @param {any} data @param {number|string} vmid @param {string} priv @returns {boolean} */
+function holdsOnGuest(data, vmid, priv) {
+  var path = "/vms/" + vmid;
+  if (!data || typeof data !== "object" || !Object.prototype.hasOwnProperty.call(data, path)) return false;
+  var held = data[path];
+  return !!held && typeof held === "object" && Object.prototype.hasOwnProperty.call(held, priv);
 }
 
 // ---------------------------------------------------------------- transport
