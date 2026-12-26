@@ -56,6 +56,10 @@ Panel {
   // is in.
   property bool cursorActive: false
   property int cursorIndex: 0
+  // The key of the row the cursor is on. The number alone stays put when a poll
+  // puts a row in above it, an alert or a new guest, and the cursor would be on
+  // another guest, which the next key acts on.
+  property string cursorKey: ""
   property string filter: ""
   property bool filtering: false
   // The most a filter holds. A Proxmox name is at most 63 characters, so
@@ -385,6 +389,31 @@ Panel {
     }
   }
 
+  // Called wherever the cursor is put on a row on purpose.
+  function holdCursor() {
+    cursorKey = currentRow ? String(currentRow.key || "") : ""
+  }
+
+  // After the rows changed under it: back onto its own row, wherever that is
+  // now. A guest listed twice (under NEEDS ATTENTION and in its section) counts
+  // as one, so an alert that clears leaves the cursor on the same guest. If the
+  // row is gone, the cursor is taken off the list rather than left on whatever
+  // moved into its place.
+  function followCursor() {
+    if (!cursorMeaningful || !cursorActive || cursorKey === "") return
+    if (currentRow && currentRow.key === cursorKey) return
+    var guest = cursorKey.replace(/^alert\//, ""), at = -1
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].key === cursorKey) { at = i; break }
+      if (at < 0 && rows[i].key === guest) at = i
+    }
+    // A resting mouse does not take the cursor to the row that slid under it.
+    pointerActive = false
+    if (at >= 0) cursorIndex = at
+    else cursorActive = false
+    holdCursor()
+  }
+
   function rememberPlace() {
     overviewCursor = cursorIndex
     overviewKey = currentRow ? String(currentRow.key || "") : ""
@@ -413,6 +442,7 @@ Panel {
     if (dx > 0) enterCurrent()
     else if (dx < 0) goBack()
     clampCursor()
+    holdCursor()
   }
 
   function enterCurrent() {
@@ -447,6 +477,7 @@ Panel {
     filtering = false
     cursorIndex = 0
     cursorActive = root.cursorMeaningful
+    holdCursor()
     takeKeys()
   }
 
@@ -464,24 +495,32 @@ Panel {
     // drilled in rather than nowhere.
     cursorActive = true
     clampCursor()
+    holdCursor()
     return true
   }
 
   function leaveSearch() {
     pointerActive = false
     filtering = false
+    // The whole list comes back; the cursor's place in it is restored below.
+    cursorKey = ""
     filter = ""
     if (inGuest || inNode) cursorIndex = 0
     else restorePlace()
     clampCursor()
+    holdCursor()
     takeKeys()
   }
 
   function setFilter(text) {
     pointerActive = false
+    // Each letter is a new list, and the cursor goes to its first match.
+    cursorKey = ""
     filter = String(text).slice(0, maxFilterLength)
     cursorIndex = 0
     cursorActive = true
+    clampCursor()
+    holdCursor()
   }
 
   // Keys while the filter line is up. Every key is taken here, so none of
@@ -527,6 +566,7 @@ Panel {
     cursorActive = true
     cursorIndex = index
     clampCursor()
+    holdCursor()
   }
 
   // A question is waiting: Enter answers it, whatever the cursor is on. Not
@@ -708,6 +748,7 @@ Panel {
     if (!opened) return
     cursorActive = false
     cursorIndex = 0
+    cursorKey = ""
     overviewCursor = 0
     overviewKey = ""
     pointerActive = false
@@ -723,6 +764,7 @@ Panel {
   }
 
   onRowsChanged: {
+    followCursor()
     clampCursor()
     reconcileRows()
     dropStalePowerQuestion()
@@ -916,7 +958,7 @@ Panel {
             if (dx < 0) root.goBack()
             return
           }
-          if (!root.cursorActive) { root.cursorActive = true; return }
+          if (!root.cursorActive) { root.cursorActive = true; root.holdCursor(); return }
           root.moveCursor(dx, dy)
         }
         onActivateRequested: {
