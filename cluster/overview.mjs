@@ -70,7 +70,8 @@ export function guestRow(guest, state) {
 
 /** @param {PveNode} node @param {ModelState} state @returns {Row} */
 export function nodeRow(node, state) {
-  var health = nodeHealth(node, state.thresholds)
+  var health = nodeHealth(node, state.thresholds,
+    !!(state.alarmMemo && state.alarmMemo["node/" + node.name]))
   var cpuFraction = node.cpu
   var memFraction = node.maxmem > 0 ? node.mem / node.maxmem : 0
 

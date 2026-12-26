@@ -1,4 +1,5 @@
 // How a request reaches Proxmox, and how its answer is read.
+import { cleanText, textOf } from "./format.mjs";
 
 // curl config text for `curl -K -`. Only the token travels this way: argv is
 // world-readable through /proc/<pid>/cmdline, and an
@@ -130,11 +131,13 @@ export function parseResponse(text) {
     var message = "";
     if (parsed && parsed.errors) {
       for (var key in parsed.errors) {
-        message = key + ": " + parsed.errors[key];
+        message = key + ": " + textOf(parsed.errors[key]);
         break;
       }
     }
-    if (!message && parsed && parsed.message) message = String(parsed.message);
+    if (!message && parsed && parsed.message) message = textOf(parsed.message);
+    // The server's own words, shown in one line of the panel.
+    message = cleanText(message);
     if (!message && status > 0) message = "HTTP " + status;
     if (!message)
       message = trimmed === "" ? "empty response" : "unparseable response";

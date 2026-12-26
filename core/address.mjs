@@ -59,9 +59,15 @@ export function normalizeHost(host) {
   h = h.replace(/\s+/g, "");
   if (!/^https?:\/\//i.test(h)) h = "https://" + h;
   h = h.replace(/\/+$/, "");
+  var authority = h.replace(/^https?:\/\//i, "");
+  // A bare IPv6 address gets the brackets a URL needs. All of it is the
+  // address: a port after one can only be written with the brackets there.
+  if (/^[0-9A-Fa-f:.]+$/.test(authority) && (authority.match(/:/g) || []).length >= 2) {
+    h = h.slice(0, h.length - authority.length) + "[" + authority + "]";
+    authority = "[" + authority + "]";
+  }
   // Port detection has to survive IPv6 literals, where the colons inside the
   // brackets are part of the address rather than a port.
-  var authority = h.replace(/^https?:\/\//i, "");
   if (!/:\d+$/.test(authority)) h += ":8006";
   return h;
 }

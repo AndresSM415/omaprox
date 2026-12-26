@@ -56,6 +56,8 @@ case $FAKE_MODE in
   ok) echo "[DEBUG][com.freerdp.core.rdp] - [rdp_client_transition_to_state][0x1]: CONNECTION_STATE_NLA --> CONNECTION_STATE_MCS_CREATE_REQUEST"; exec sleep 5 ;;
   nonla) echo "[DEBUG][com.freerdp.core.rdp] - [rdp_client_transition_to_state][0x1]: CONNECTION_STATE_NEGO --> CONNECTION_STATE_MCS_CREATE_REQUEST"; exec sleep 5 ;;
   refused) echo "[ERROR][com.freerdp.core] - [nla_client_recv]: ERRCONNECT_LOGON_FAILURE [0x00020014]"; exec sleep 5 ;;
+  locked) echo "[ERROR][com.freerdp.core] - [nla_client_recv]: ERRCONNECT_ACCOUNT_LOCKED_OUT [0x00020018]"; exec sleep 5 ;;
+  expired) echo "[ERROR][com.freerdp.core] - [nla_client_recv]: ERRCONNECT_PASSWORD_EXPIRED [0x0002000E]"; exec sleep 5 ;;
   cert) echo "[ERROR][com.freerdp.crypto] - [tls_verify_certificate]: certificate not trusted"; exec sleep 5 ;;
   quiet) exec sleep 5 ;;
   gone) exit 0 ;;
@@ -87,7 +89,7 @@ function stopFake(dir) {
 const LAUNCH = 'launch_watched user "Secret Pass 1" "" "' + PIN + '"; echo "verdict=$?"';
 
 test("omaprox-rdp: only a login the machine accepted over NLA counts", () => {
-  for (const [mode, verdict, extra] of [["ok", 0], ["refused", 1], ["cert", 3], ["nonla", 6], ["gone", 8], ["quiet", 7, "WATCH_STEPS=4"]]) {
+  for (const [mode, verdict, extra] of [["ok", 0], ["refused", 1], ["locked", 9], ["expired", 9], ["cert", 3], ["nonla", 6], ["gone", 8], ["quiet", 7, "WATCH_STEPS=4"]]) {
     const { dir, env } = rdpSandbox();
     env.FAKE_MODE = mode;
     const started = Date.now();
@@ -195,4 +197,73 @@ test("omaprox-wake keeps one line a host, and forgets only that one", () => {
   assert.deepEqual(two.left, ["wake"], "no temporary file left behind");
   assert.equal(wake([keep("10.0.0.9", MAC), keep("pve.lan", MAC), ["--forget", "--", "10.0.0.9"]]).store, `pve.lan = ${MAC} pve\n`);
   assert.equal(wake(["--forget", "--", "10.0.0.9"]).status, 0, "nothing to forget is fine");
+});
+
+// The whole of omaprox-rdp as the bar runs it, with a keyring that writes down
+// what it is asked and a terminal that only says it was opened.
+function fromTheBar(mode, args = []) {
+  const { dir, env } = rdpSandbox();
+  env.FAKE_MODE = mode;
+  writeFileSync(join(dir, "secret-tool"), `#!/bin/bash\necho "$1" >>"$FAKE_DIR/keyring"\ncase $1 in lookup) echo saved-password ;; search) echo "attribute.username = alice" >&2 ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "setsid"), `#!/bin/bash\n[[ $1 == uwsm-app ]] && { printf '%s\\n' "\${@: -1}" >"$FAKE_DIR/terminal"; exit 0; }\nexec /usr/bin/setsid "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "timeout"), `#!/bin/bash\n[[ $* == *"/dev/tcp"* ]] && exit 0\nexec /usr/bin/timeout "$@"\n`, { mode: 0o755 });
+  mkdirSync(join(env.XDG_CONFIG_HOME, "omaprox"), { recursive: true });
+  writeFileSync(join(env.XDG_CONFIG_HOME, "omaprox/rdp-certs"), `10.0.0.5 = ${PIN}\n`);
+  spawnSync("bash", [root + "bin/omaprox-rdp", "--vmid", "201", ...args, "--", "10.0.0.5", "win11"], { env, input: "", encoding: "utf8", timeout: 20000 });
+  stopFake(dir);
+  const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "");
+  const result = { keyring: read("keyring"), terminal: read("terminal"), stdin: read("stdin") };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+const noPolicy = !existsSync("/etc/FreeRDP/certificates.json") && !existsSync("/etc/FreeRDP/settings-defaults-client.json");
+
+test("omaprox-rdp: a locked account keeps the saved password, a wrong one does not", { skip: !noPolicy && "a system FreeRDP policy is present" }, () => {
+  const locked = fromTheBar("locked");
+  assert.doesNotMatch(locked.keyring, /clear/, "the password may be right");
+  assert.match(locked.terminal, /omaprox-rdp/, "the terminal says what happened");
+  assert.match(fromTheBar("refused").keyring, /clear/);
+});
+
+test("omaprox-rdp: the rdpUser setting is an offer, never a second login name", { skip: !noPolicy && "a system FreeRDP policy is present" }, () => {
+  assert.deepEqual(fromTheBar("ok", ["--user", "bob"]).stdin.match(/^\/u:.*$/gm), ["/u:alice"], "the saved password goes with its own name");
+  assert.match(fromTheBar("gone", ["--user", "bob"]).terminal, /--vmid 201 --user bob -- 10\.0\.0\.5 win11/, "and the terminal can still offer it");
+});
+
+// omaprox-ssh with a stand-in ssh that writes down its arguments and fails the
+// way it is told to.
+function ssh(host, says, answer = "n\n") {
+  const { dir, env } = sandbox();
+  mkdirSync(join(dir, "home/.ssh"), { recursive: true });
+  writeFileSync(join(dir, "home/.ssh/id_ed25519.pub"), "ssh-ed25519 AAAA test\n");
+  writeFileSync(join(dir, "ssh"), `#!/bin/bash\nprintf '%s\\n' "$*" >>"$FAKE_DIR/calls"\nprintf '%b\\n' "$SAYS" >&2\nexit 255\n`, { mode: 0o755 });
+  Object.assign(env, { PATH: dir + ":" + env.PATH, FAKE_DIR: dir, SAYS: says, HOME: join(dir, "home") });
+  const out = spawnSync("bash", [root + "bin/omaprox-ssh", "--", "root", host], { env, input: answer, encoding: "utf8", timeout: 10000 });
+  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  rmSync(dir, { recursive: true, force: true });
+  return { text: out.stdout + out.stderr, status: out.status, calls };
+}
+
+test("omaprox-ssh: a machine that is off is said to be, and is not offered a key", () => {
+  const off = ssh("10.0.0.5", "ssh: connect to host 10.0.0.5 port 22: No route to host\\033]52;c;eA==\\007");
+  assert.match(off.text, /Cannot connect to 10\.0\.0\.5:\n\s+ssh: connect to host 10\.0\.0\.5 port 22: No route to host/);
+  assert.doesNotMatch(off.text, /Install it now|\u001b|\u0007/);
+  assert.deepEqual([off.status, off.calls.length], [1, 1], "and nothing more is tried");
+  assert.match(ssh("10.0.0.5", "root@10.0.0.5: Permission denied (publickey,password).").text, /Install it now|Installing your public key/);
+});
+
+test("omaprox-ssh: ports and IPv6 addresses reach ssh the way it takes them", () => {
+  const last = (host) => ssh(host, "Permission denied (password).").calls.at(-1);
+  assert.equal(last("10.0.0.5"), "-t -- root@10.0.0.5");
+  assert.equal(last("nas.lan:2222"), "-t -p 2222 -- root@nas.lan");
+  assert.equal(last("[fd00::1]:2222"), "-t -p 2222 -- root@fd00::1");
+  assert.equal(last("[fd00::1]"), "-t -- root@fd00::1");
+  assert.equal(last("fd00::1"), "-t -- root@fd00::1");
+  assert.match(ssh("nas.lan:2222", "REMOTE HOST IDENTIFICATION HAS CHANGED").text, /ssh-keygen -R \S*nas\.lan\S*2222/);
+});
+
+test("omaprox-ssh: a test connection forwards nothing", () => {
+  const first = ssh("10.0.0.5", "Permission denied (password).").calls[0];
+  for (const flag of ["-a", "-x", "ClearAllForwardings=yes", "BatchMode=yes", "StrictHostKeyChecking=yes"]) assert.ok(first.includes(flag), flag + " in: " + first);
 });

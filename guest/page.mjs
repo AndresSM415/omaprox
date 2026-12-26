@@ -1,7 +1,7 @@
 // A guest's own page.
 import { RUNNING, guestKey } from "../cluster/cluster.mjs";
 import { levelFor, memoryReported } from "../cluster/health.mjs";
-import { formatBytes, formatPercent, formatUptimeLong } from "../core/format.mjs";
+import { formatBytes, formatPercent, formatUptimeLong, numberOf, textOf } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
 import { powerActions, powerTaskFor, powerWords } from "../power/power.mjs";
 
@@ -18,15 +18,15 @@ export function buildGuestView(state) {
   var config = state.configs[key] || null
   var status = state.guestStatus && state.guestStatus.key === key ? state.guestStatus.data : null
   var detailed = status || {}
-  var running = String(detailed.status || guest.status) === RUNNING
+  var running = (textOf(detailed.status) || guest.status) === RUNNING
 
   /** @type {RowGroup[]} */
   var groups = []
   /** @type {Row[]} */
   var meters = []
 
-  var cpuFraction = Number(detailed.cpu !== undefined ? detailed.cpu : guest.cpu) || 0
-  var cores = Number(detailed.cpus || guest.maxcpu) || 0
+  var cpuFraction = numberOf(detailed.cpu !== undefined ? detailed.cpu : guest.cpu)
+  var cores = numberOf(detailed.cpus) || guest.maxcpu
   meters.push({
     kind: "meter", key: key + "/cpu", title: "CPU",
     percent: running ? cpuFraction : 0,
@@ -36,8 +36,8 @@ export function buildGuestView(state) {
     selectable: true
   })
 
-  var mem = Number(detailed.mem !== undefined ? detailed.mem : guest.mem) || 0
-  var maxmem = Number(detailed.maxmem || guest.maxmem) || 0
+  var mem = numberOf(detailed.mem !== undefined ? detailed.mem : guest.mem)
+  var maxmem = numberOf(detailed.maxmem) || guest.maxmem
   var memFraction = maxmem > 0 ? mem / maxmem : 0
   // Judged on the detailed figures when they have arrived, so the guest view
   // and the list agree about whether this number means anything.
@@ -60,9 +60,9 @@ export function buildGuestView(state) {
 
   // Containers report swap; VMs have none to report, and an always-empty swap
   // meter on every VM would be a row that never says anything.
-  if (guest.type === "lxc" && Number(detailed.maxswap) > 0) {
-    var swap = Number(detailed.swap) || 0
-    var maxswap = Number(detailed.maxswap) || 0
+  if (guest.type === "lxc" && numberOf(detailed.maxswap) > 0) {
+    var swap = numberOf(detailed.swap)
+    var maxswap = numberOf(detailed.maxswap)
     var swapFraction = maxswap > 0 ? swap / maxswap : 0
     meters.push({
       kind: "meter", key: key + "/swap", title: "Swap",
@@ -77,8 +77,8 @@ export function buildGuestView(state) {
   // A VM's `disk` is what the host sees allocated, which for most storage
   // types is 0 and would render as an empty bar claiming the disk is empty.
   // The container's figure is real usage, so only that one gets a meter.
-  var disk = Number(detailed.disk !== undefined ? detailed.disk : guest.disk) || 0
-  var maxdisk = Number(detailed.maxdisk || guest.maxdisk) || 0
+  var disk = numberOf(detailed.disk !== undefined ? detailed.disk : guest.disk)
+  var maxdisk = numberOf(detailed.maxdisk) || guest.maxdisk
   if (maxdisk > 0 && (guest.type === "lxc" || disk > 0)) {
     var diskFraction = disk / maxdisk
     meters.push({
@@ -102,7 +102,7 @@ export function buildGuestView(state) {
   // Only for a guest the token may power. One row holding the buttons, so the
   // confirmation the panel draws under them belongs to the same row.
   if (state.powerGuests && state.powerGuests[key]) {
-    var qmp = status ? String(status.qmpstatus || "") : ""
+    var qmp = status ? textOf(status.qmpstatus) : ""
     var task = powerTaskFor(state, key)
     var ids = task ? [] : powerActions(guest, qmp === "paused" || qmp === "suspended", "guest")
     if (ids.length > 0 || task) {
@@ -117,14 +117,14 @@ export function buildGuestView(state) {
 
   /** @type {Row[]} */
   var traffic = []
-  var netin = Number(detailed.netin !== undefined ? detailed.netin : guest.netin) || 0
-  var netout = Number(detailed.netout !== undefined ? detailed.netout : guest.netout) || 0
+  var netin = numberOf(detailed.netin !== undefined ? detailed.netin : guest.netin)
+  var netout = numberOf(detailed.netout !== undefined ? detailed.netout : guest.netout)
   if (netin > 0 || netout > 0) {
     traffic.push({ kind: "kv", key: key + "/net", title: "Network",
       value: "↓ " + formatBytes(netin) + "   ↑ " + formatBytes(netout), selectable: true })
   }
-  var diskread = Number(detailed.diskread) || 0
-  var diskwrite = Number(detailed.diskwrite) || 0
+  var diskread = numberOf(detailed.diskread)
+  var diskwrite = numberOf(detailed.diskwrite)
   if (diskread > 0 || diskwrite > 0) {
     traffic.push({ kind: "kv", key: key + "/io", title: "Disk I/O",
       value: "r " + formatBytes(diskread) + "   w " + formatBytes(diskwrite),
@@ -134,7 +134,7 @@ export function buildGuestView(state) {
 
   /** @type {Row[]} */
   var facts = []
-  var uptime = Number(detailed.uptime !== undefined ? detailed.uptime : guest.uptime) || 0
+  var uptime = numberOf(detailed.uptime !== undefined ? detailed.uptime : guest.uptime)
   facts.push({ kind: "kv", key: key + "/uptime", title: "Uptime",
     value: running ? formatUptimeLong(uptime) : "not running",
     tone: running ? "normal" : "dim", selectable: true })

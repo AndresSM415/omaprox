@@ -7,6 +7,8 @@ import "power"
 import "wake"
 import "core/address.mjs" as Address
 import "core/transport.mjs" as Transport
+import "core/format.mjs" as Format
+import "core/files.mjs" as Files
 import "cluster/cluster.mjs" as Cluster
 import "cluster/health.mjs" as Health
 import "cluster/node.mjs" as NodePage
@@ -45,7 +47,7 @@ Item {
   // API token is not something that should travel with it.
   readonly property string credentialsPath: {
     var explicit = String(setting("credentialsPath", "") || "").trim()
-    if (explicit !== "") return explicit
+    if (explicit !== "") return Files.expandHome(explicit, Quickshell.env("HOME"))
     var xdg = Quickshell.env("XDG_CONFIG_HOME")
     if (!xdg || xdg === "") xdg = Quickshell.env("HOME") + "/.config"
     return xdg + "/omaprox/token"
@@ -112,11 +114,17 @@ Item {
   // What it takes to turn hosts on, by host, as bin/omaprox-wake keeps it.
   property var wakeStore: ({})
 
+  // Another host is another cluster. What the old one said goes at once, its
+  // guests' addresses included: kept, it would be shown, and opened, as the new
+  // one's until that answers.
   onHostChanged: {
-    root.power.forget()
+    root.clearClusterData()
+    root.selectGuest("")
+    root.lastError = ""
     root.missedPolls = 0
     root.wake.checkedAt = 0
     root.wake.stop("")
+    Qt.callLater(root.refresh)
   }
 
   // Whether a panel is open. The bar icon needs only the cluster-wide poll; a
@@ -204,7 +212,8 @@ Item {
   // next to the token file once; it is picked up from there without a setting.
   // An explicit caCert overrides that, and with neither, curl uses the
   // system's trusted CAs.
-  readonly property string caCertSetting: String(setting("caCert", "") || "").trim()
+  readonly property string caCertSetting:
+    Files.expandHome(String(setting("caCert", "") || "").trim(), Quickshell.env("HOME"))
   readonly property string credentialsDir:
     credentialsPath.slice(0, credentialsPath.lastIndexOf("/"))
   readonly property string defaultCaPath: credentialsDir + "/pve-root-ca.pem"
@@ -356,6 +365,10 @@ Item {
     }
   }
 
+  // Whether an answer still counts: asked by the host and token in use now.
+  // power.session moves on with either, for every request and not only power.
+  function current(session) { return session === root.power.session }
+
   function curlFailure(exitCode, errorText) {
     if (exitCode === 2 && root.caCert !== "") return "cannot use the CA file " + root.caCert
     switch (exitCode) {
@@ -366,20 +379,16 @@ Item {
     case 60: return "certificate not trusted"
     case 77: return "cannot use the CA file " + root.caCert
     }
-    return errorText !== "" ? errorText : "curl exited " + exitCode
+    return errorText !== "" ? Format.cleanText(errorText) : "curl exited " + exitCode
   }
 
-  // Everything the last successful poll produced. Called only when a token is
-  // rejected outright — see `handle()` — because that is the one failure that
-  // means the data is not merely old but no longer known to belong to this
-  // host at all.
   // ------------------------------------------------------------- cluster
 
   // Only the detail view knows a VM is paused: its own status call carries
   // qmpstatus, while the cluster-wide record calls a paused VM running.
   function guestPaused(guest) {
     if (!guest || guestStatus.key !== Cluster.guestKey(guest) || !guestStatus.data) return false
-    var qmp = String(guestStatus.data.qmpstatus || "")
+    var qmp = Format.textOf(guestStatus.data.qmpstatus)
     return qmp === "paused" || qmp === "suspended"
   }
 
@@ -389,11 +398,15 @@ Item {
     return null
   }
 
+  // Everything the last successful poll produced. For a token that is rejected
+  // outright (see `handle()`), the one failure that means the data is not merely
+  // old but no longer known to belong to this host at all, and for a new host.
   function clearClusterData() {
     root.guests = []
     root.nodes = []
     root.configs = ({})
     root.agentAddresses = ({})
+    root._agentAskedAt = ({})
     root._configQueue = []
     root.alarmMemo = ({})
     root.guestsLeftOut = 0
@@ -406,6 +419,7 @@ Item {
     if (clusterReq.running) return
 
     root.refreshing = true
+    var session = root.power.session
     var done = handle("cluster", function(data) {
       var split = Cluster.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
@@ -427,6 +441,11 @@ Item {
       if (root.selectedKey !== "") root.refreshSelectedStatus()
     }, function() { root.refreshing = false })
     clusterReq.send(Cluster.clusterResourcesUrl(host), function(exitCode, text, errorText) {
+      if (!current(session)) {
+        root.refreshing = false
+        Qt.callLater(root.refresh)
+        return
+      }
       root.noteAnswer(exitCode)
       done(exitCode, text, errorText)
     })
@@ -456,6 +475,7 @@ Item {
     }
     root._configQueue = pending
     root.drainConfigQueue()
+    root.askNextAgent()
   }
 
   function drainConfigQueue() {
@@ -465,9 +485,11 @@ Item {
     var guest = queue.shift()
     root._configQueue = queue
     var key = Cluster.guestKey(guest)
+    var session = root.power.session
 
     configReq.send(GuestConfig.guestConfigUrl(host, guest.node, guest.type, guest.vmid),
       function(exitCode, text) {
+        if (!current(session)) return
         var parsed = null
         if (exitCode === 0) {
           var response = Transport.parseResponse(text)
@@ -481,29 +503,43 @@ Item {
         next[key] = parsed || GuestConfig.readConfig(guest.type, {})
         root.configs = next
 
-        if (parsed && parsed.agent && root.useAgentAddresses && !parsed.address)
-          root.fetchAgentAddress(guest)
-
-        Qt.callLater(function() { root.drainConfigQueue() })
+        Qt.callLater(function() { root.drainConfigQueue(); root.askNextAgent() })
       })
   }
 
-  // The one call that needs VM.Monitor rather than VM.Audit, so it only runs
-  // when the setting is on. A failure is silent: the console falls back to the
-  // guest's name, which is what it would have used anyway.
-  function fetchAgentAddress(guest) {
-    if (agentReq.running) return
-    var key = Cluster.guestKey(guest)
+  // When each guest's agent was last asked, by guest key.
+  property var _agentAskedAt: ({})
+
+  // Asks the agents for addresses, one at a time: each running VM that has one
+  // and no address yet, again after five minutes if it had no answer. It needs
+  // more than VM.Audit on Proxmox 8, so it only runs when the setting is on. A
+  // failure is silent: the console falls back to the guest's name, which is
+  // what it would have used anyway.
+  function askNextAgent() {
+    if (!useAgentAddresses || agentReq.running) return
+    for (var i = 0; i < guests.length; i++) {
+      var guest = guests[i], key = Cluster.guestKey(guest), config = configs[key]
+      if (guest.type !== "qemu" || guest.status !== Cluster.RUNNING || !config || !config.agent) continue
+      if (agentAddresses[key] || Date.now() - (_agentAskedAt[key] || 0) < 300000) continue
+      root._agentAskedAt[key] = Date.now()
+      fetchAgentAddress(guest, key)
+      return
+    }
+  }
+
+  function fetchAgentAddress(guest, key) {
+    var session = root.power.session
     agentReq.send(GuestConfig.agentInterfacesUrl(host, guest.node, guest.vmid), function(exitCode, text) {
-      if (exitCode !== 0) return
-      var response = Transport.parseResponse(text)
-      if (!response.ok) return
-      var address = GuestConfig.readAgentAddress(response.data)
-      if (address === "") return
-      var next = {}
-      for (var existing in root.agentAddresses) next[existing] = root.agentAddresses[existing]
-      next[key] = address
-      root.agentAddresses = next
+      if (!current(session)) return
+      var response = exitCode === 0 ? Transport.parseResponse(text) : null
+      var address = response && response.ok ? GuestConfig.readAgentAddress(response.data) : ""
+      if (address !== "") {
+        var next = {}
+        for (var existing in root.agentAddresses) next[existing] = root.agentAddresses[existing]
+        next[key] = address
+        root.agentAddresses = next
+      }
+      Qt.callLater(root.askNextAgent)
     })
   }
 
@@ -538,10 +574,12 @@ Item {
     if (token === "" || host === "") return
 
     var key = root.selectedKey
+    var session = root.power.session
     root.statusRefreshing = true
     statusReq.send(NodePage.nodeStatusUrl(host, node.name),
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
+        if (!current(session)) return
         if (exitCode !== 0) {
           root.lastError = "node status: " + root.curlFailure(exitCode, errorText)
           return
@@ -566,10 +604,12 @@ Item {
     if (token === "" || host === "") return
 
     var key = Cluster.guestKey(guest)
+    var session = root.power.session
     root.statusRefreshing = true
     statusReq.send(GuestConfig.guestStatusUrl(host, guest.node, guest.type, guest.vmid),
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
+        if (!current(session)) return
         if (exitCode !== 0) {
           root.lastError = "status: " + root.curlFailure(exitCode, errorText)
           return
@@ -606,7 +646,7 @@ Item {
   }
 
   function flashStatus(text) {
-    root.actionStatus = String(text || "")
+    root.actionStatus = Format.cleanText(text || "")
     statusTimer.restart()
   }
 

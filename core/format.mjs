@@ -103,7 +103,29 @@ export function glyphFor(kind) {
 // where it enters.
 export var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g
 
+// The longest a name or a message is kept. Proxmox's own names end at 63
+// characters. A response is capped at 8 MB, but one 5 MB name inside that cap
+// held the whole desktop shell for two seconds each time it was laid out
+// (measured), so length is a limit of its own.
+export var MAX_TEXT = 256
+
+// A field out of an answer, as the text or the number it is supposed to be. An
+// answer is JSON from the network: a field may hold an object where a name
+// belongs, and String() and Number() throw on one like {"toString": null},
+// which took the whole answer with it. Anything that is neither is nothing.
 /** @param {unknown} value @returns {string} */
-export function cleanText(value) {
-  return String(value === undefined || value === null ? "" : value).replace(CONTROL_CHARS, "")
+export function textOf(value) {
+  return typeof value === "string" ? value
+    : typeof value === "number" || typeof value === "boolean" ? String(value) : ""
+}
+
+/** @param {unknown} value @returns {number} */
+export function numberOf(value) {
+  var n = typeof value === "number" || typeof value === "string" ? Number(value) : 0
+  return isFinite(n) ? n : 0
+}
+
+/** @param {unknown} value @param {number} [max] @returns {string} */
+export function cleanText(value, max) {
+  return textOf(value).slice(0, max || MAX_TEXT).replace(CONTROL_CHARS, "")
 }

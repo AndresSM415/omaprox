@@ -39,6 +39,8 @@ Item {
   // changes nothing. Both calls need only the auditor's rights.
   function learn() {
     if (wakeInfoReq.running || service.token === "" || service.host === "") return
+    // The signal is sent over IPv4 (bin/omaprox-wake), so an IPv6 host has none.
+    if (Address.hostName(service.host).indexOf(":") >= 0) return
     var session = service.power.session
     wake.checkedAt = Date.now()
     wakeInfoReq.send(Wake.clusterStatusUrl(service.host), function(exitCode, text) {

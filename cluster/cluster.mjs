@@ -1,6 +1,6 @@
 // Every guest and node, out of the one cluster-wide answer.
 import { apiBase } from "../core/address.mjs";
-import { cleanText } from "../core/format.mjs";
+import { cleanText, numberOf, textOf } from "../core/format.mjs";
 
 // One call covers every node and every guest on the cluster, which is why the
 // poll is a single request however many nodes there are.
@@ -78,7 +78,7 @@ export function splitResources(raw, options) {
   for (var i = 0; i < list.length; i++) {
     var item = list[i]
     if (item === null || typeof item !== "object") continue
-    var type = String(item.type || "")
+    var type = textOf(item.type)
 
     if (type === "node") {
       var nodeName = cleanText(item.node)
@@ -86,13 +86,13 @@ export function splitResources(raw, options) {
         kind: "node",
         name: nodeName,
         status: cleanText(item.status),
-        cpu: Number(item.cpu) || 0,
-        maxcpu: Number(item.maxcpu) || 0,
-        mem: Number(item.mem) || 0,
-        maxmem: Number(item.maxmem) || 0,
-        disk: Number(item.disk) || 0,
-        maxdisk: Number(item.maxdisk) || 0,
-        uptime: Number(item.uptime) || 0
+        cpu: numberOf(item.cpu),
+        maxcpu: numberOf(item.maxcpu),
+        mem: numberOf(item.mem),
+        maxmem: numberOf(item.maxmem),
+        disk: numberOf(item.disk),
+        maxdisk: numberOf(item.maxdisk),
+        uptime: numberOf(item.uptime)
       } })
       continue
     }
@@ -100,27 +100,27 @@ export function splitResources(raw, options) {
     if (type !== "lxc" && type !== "qemu") continue
     // A template never runs, so listing them by default fills the panel with
     // permanently dark LEDs that mean nothing is wrong.
-    if (Number(item.template) === 1 && !options.showTemplates) continue
+    if (numberOf(item.template) === 1 && !options.showTemplates) continue
 
-    var vmid = Number(item.vmid) || 0
+    var vmid = numberOf(item.vmid)
     guests.offer({ vmid: vmid }, function() { return {
       vmid: vmid,
-      name: cleanText(item.name || ("vm " + item.vmid)),
+      name: cleanText(item.name) || "vm " + vmid,
       node: cleanText(item.node),
       type: type,
       status: cleanText(item.status),
       lock: cleanText(item.lock),
       hastate: cleanText(item.hastate),
-      template: Number(item.template) === 1,
-      cpu: Number(item.cpu) || 0,
-      maxcpu: Number(item.maxcpu) || 0,
-      mem: Number(item.mem) || 0,
-      maxmem: Number(item.maxmem) || 0,
-      disk: Number(item.disk) || 0,
-      maxdisk: Number(item.maxdisk) || 0,
-      uptime: Number(item.uptime) || 0,
-      netin: Number(item.netin) || 0,
-      netout: Number(item.netout) || 0,
+      template: numberOf(item.template) === 1,
+      cpu: numberOf(item.cpu),
+      maxcpu: numberOf(item.maxcpu),
+      mem: numberOf(item.mem),
+      maxmem: numberOf(item.maxmem),
+      disk: numberOf(item.disk),
+      maxdisk: numberOf(item.maxdisk),
+      uptime: numberOf(item.uptime),
+      netin: numberOf(item.netin),
+      netout: numberOf(item.netout),
       // Pool membership decides inherited permissions (hasPrivilege in power/permissions.mjs).
       pool: cleanText(item.pool)
     } })

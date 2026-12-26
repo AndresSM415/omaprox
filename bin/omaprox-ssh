@@ -197,15 +197,29 @@ if ! valid_address "$HOST"; then
   exit 2
 fi
 
-TARGET="$USER_NAME@$HOST"
+# ssh takes the port as an option and an IPv6 address without its brackets.
+SSH_HOST=$HOST
+PORT_ARGS=()
+if [[ $HOST =~ ^\[(.+)\](:([0-9]+))?$ ]]; then
+  SSH_HOST=${BASH_REMATCH[1]}
+  [[ -n ${BASH_REMATCH[3]} ]] && PORT_ARGS=(-p "${BASH_REMATCH[3]}")
+elif [[ $HOST =~ ^([^:]+):([0-9]+)$ ]]; then
+  SSH_HOST=${BASH_REMATCH[1]}
+  PORT_ARGS=(-p "${BASH_REMATCH[2]}")
+fi
+# How known_hosts files a host: its bare name, or [name]:port.
+KNOWN_AS=$SSH_HOST
+((${#PORT_ARGS[@]})) && KNOWN_AS="[$SSH_HOST]:${PORT_ARGS[1]}"
+
+TARGET="$USER_NAME@$SSH_HOST"
 
 # `--` ends ssh's options, so the target is only ever a target.
 connect() {
   rm -f "${PROBE_ERR:-}"
   if ((${#REMOTE_COMMAND[@]})); then
-    exec ssh -t -- "$TARGET" "${REMOTE_COMMAND[@]}"
+    exec ssh -t ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET" "${REMOTE_COMMAND[@]}"
   else
-    exec ssh -t -- "$TARGET"
+    exec ssh -t ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET"
   fi
 }
 
@@ -214,10 +228,14 @@ connect() {
 # StrictHostKeyChecking=yes makes it fail for a host key it has not been told
 # to trust rather than quietly adding it: a key accepted here would be the one
 # every password below went to.
+#
+# A test shares nothing of this machine's with the host, whatever ~/.ssh/config
+# forwards for a real session: no agent, no display, no ports.
+PROBE_ONLY=(-a -x -o ClearAllForwardings=yes -o PermitLocalCommand=no)
 PROBE_ERR=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-ssh.XXXXXX") || exit 1
 probe() {
-  ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
-    -- "$TARGET" true 2>"$PROBE_ERR"
+  ssh "${PROBE_ONLY[@]}" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+    ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET" true 2>"$PROBE_ERR"
 }
 
 if probe; then
@@ -232,7 +250,7 @@ if grep -q 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$PROBE_ERR"; then
 
   Expected after reinstalling the machine or regenerating its SSH keys. If
   that is what happened, remove the old key and connect again:
-      ssh-keygen -R $(printf '%q' "$HOST")
+      ssh-keygen -R $(printf '%q' "$KNOWN_AS")
 
   If it is not, find out what is answering at $HOST first.
 
@@ -254,8 +272,8 @@ if grep -q 'Host key verification failed' "$PROBE_ERR"; then
   (The "Permission denied" that follows is expected: no login is attempted.)
 
 EOF
-  ssh -o StrictHostKeyChecking=ask -o PreferredAuthentications=none \
-    -o ConnectTimeout=10 -- "$TARGET" true
+  ssh "${PROBE_ONLY[@]}" -o StrictHostKeyChecking=ask -o PreferredAuthentications=none \
+    -o ConnectTimeout=10 ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET" true
   if probe; then
     connect
   fi
@@ -266,6 +284,18 @@ EOF
     rm -f "$PROBE_ERR"
     exit 1
   fi
+fi
+
+# Only a host that answered and refused the login is one that asks for a
+# password. Anything else (off, unreachable, a name that does not resolve) is
+# said as ssh said it, and a key is not offered to a machine that is not there.
+if ! grep -q 'Permission denied' "$PROBE_ERR"; then
+  echo
+  echo "  Cannot connect to $HOST:"
+  tr -d '\000-\010\013-\037\177' <"$PROBE_ERR" | tail -3 | cut -c1-200 | sed 's/^/    /'
+  echo
+  rm -f "$PROBE_ERR"
+  exit 1
 fi
 rm -f "$PROBE_ERR"
 
@@ -296,7 +326,7 @@ echo
 
 case ${reply,,} in
   y | yes)
-    if ssh-copy-id -i "$KEY" -- "$TARGET"; then
+    if ssh-copy-id -i "$KEY" ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} -- "$TARGET"; then
       echo
       echo "  Installed. This is the last time you will be asked."
       echo

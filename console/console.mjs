@@ -1,10 +1,6 @@
 // Where a console goes, and the command that opens it.
 import { PLAIN_NAME, validAddress } from "../core/address.mjs";
 
-// Where a console session should point. In priority order: an explicit
-// override, then whatever the guest itself told us, then the guest's name —
-// which is a working hostname on any network with sane DNS, and a clearer
-// failure than an empty string when it is not.
 // The vmid=address lines a console helper writes to ~/.config/omaprox/addresses
 // the first time it has to ask, in the same `key = value` style as the token
 // file. One vmid per line is enough — Proxmox enforces cluster-wide unique
@@ -23,8 +19,13 @@ export function parseAddressStore(text) {
   return out;
 }
 
-// The full picture: the address to use, and whether anything real backed it
-// up. `known: false` means every source came up empty and this is the guest's
+// Where a console session should point. In priority order: an explicit
+// override, then what you typed at the prompt, then whatever the guest itself
+// told us (an agent reports whichever interface it likes, and a VM with a
+// docker bridge offers 172.17.0.1, so a typed answer has to win), then the
+// guest's name, which is a working hostname on any network with sane DNS.
+//
+// The answer says whether anything real backed it up. `known: false` means every source came up empty and this is the guest's
 // own name, offered as a last resort rather than confirmed to reach anything —
 // that distinction is what tells a console helper whether to just connect or
 // to ask first.
@@ -37,9 +38,9 @@ export function resolveAddress(guest, config, agentAddress, overrides, stored) {
   var vmid = String(guest.vmid);
   var candidates = [
     overrides ? overrides[vmid] : "",
+    stored ? stored[vmid] : "",
     config ? config.address : "",
     agentAddress,
-    stored ? stored[vmid] : "",
   ];
   for (var i = 0; i < candidates.length; i++) {
     var candidate = String(candidates[i] || "").trim();

@@ -1,7 +1,7 @@
 // A node's own page.
 import { levelFor } from "./health.mjs";
 import { apiBase } from "../core/address.mjs";
-import { cleanText, formatBytes, formatPercent, formatUptimeLong } from "../core/format.mjs";
+import { cleanText, formatBytes, formatPercent, formatUptimeLong, numberOf } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
 import { nodePowerActions, powerTaskFor, powerWords } from "../power/power.mjs";
 import { wakeRow } from "../wake/wake.mjs";
@@ -57,8 +57,8 @@ export function buildNodeView(state) {
     ? (state.nodeStatus.data || {}) : {}
 
   var swap = detailed.swap || {}
-  if (Number(swap.total) > 0) {
-    var swapFraction = Number(swap.used) / Number(swap.total)
+  if (numberOf(swap.total) > 0) {
+    var swapFraction = numberOf(swap.used) / numberOf(swap.total)
     meters.push({
       kind: "meter", key: "node/" + node.name + "/swap", title: "Swap",
       percent: swapFraction, value: formatPercent(swapFraction),
@@ -96,14 +96,14 @@ export function buildNodeView(state) {
   // actually oversubscribed — 4.0 is idle on 12 cores and drowning on 2.
   if (Array.isArray(detailed.loadavg) && detailed.loadavg.length >= 3) {
     load.push({ kind: "kv", key: "node/" + node.name + "/load", title: "Load",
-      value: detailed.loadavg.slice(0, 3).join("  ·  ")
+      value: detailed.loadavg.slice(0, 3).map(function(/** @type {unknown} */ n) { return cleanText(n, 12) }).join("  ·  ")
         + (node.maxcpu > 0 ? "   of " + node.maxcpu : ""),
       selectable: true })
   }
   // Time the CPU spent waiting on storage. A node can look idle and still be
   // unusable if this is high, and nothing else on the panel would show it.
   if (detailed.wait !== undefined) {
-    var wait = Number(detailed.wait) || 0
+    var wait = numberOf(detailed.wait)
     load.push({ kind: "kv", key: "node/" + node.name + "/wait", title: "IO delay",
       value: formatPercent(wait),
       tone: wait >= 0.1 ? "warn" : "dim", selectable: true })
@@ -124,8 +124,8 @@ export function buildNodeView(state) {
   }
   if (node.maxcpu > 0) {
     facts.push({ kind: "kv", key: "node/" + node.name + "/cpus", title: "Cores",
-      value: node.maxcpu + (Number(cpuinfo.sockets) > 0
-        ? "  ·  " + cpuinfo.sockets + (Number(cpuinfo.sockets) === 1 ? " socket" : " sockets") : ""),
+      value: node.maxcpu + (numberOf(cpuinfo.sockets) > 0
+        ? "  ·  " + numberOf(cpuinfo.sockets) + (numberOf(cpuinfo.sockets) === 1 ? " socket" : " sockets") : ""),
       tone: "dim", selectable: true })
   }
   if (detailed.pveversion) {

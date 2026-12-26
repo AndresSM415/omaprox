@@ -59,7 +59,8 @@ export function nodePowerUrl(host, node, action) {
 // The task id a power action answers with comes from the server and goes into
 // the next request's path, so it has to be one: Proxmox's UPID shape
 // (UPID:node:pid:pstart:starttime:type:id:user:), for the node the action was
-// sent to, and of a sensible length.
+// sent to, and of a sensible length. The user is whatever Proxmox lets one be
+// called: anything without a space, a colon or a slash.
 /** @param {any} upid @param {string} node @returns {boolean} */
 export function validUpid(upid, node) {
   var text = String(upid === undefined || upid === null ? "" : upid);
@@ -68,7 +69,7 @@ export function validUpid(upid, node) {
   return parts.length === 9 && parts[0] === "UPID" && parts[1] === String(node)
     && /^[0-9A-Fa-f]{1,16}$/.test(parts[2]) && /^[0-9A-Fa-f]{1,16}$/.test(parts[3])
     && /^[0-9A-Fa-f]{1,16}$/.test(parts[4]) && /^[A-Za-z0-9_-]+$/.test(parts[5])
-    && /^[A-Za-z0-9._-]*$/.test(parts[6]) && /^[A-Za-z0-9._@!-]+$/.test(parts[7])
+    && /^[A-Za-z0-9._-]*$/.test(parts[6]) && /^[^\s\/\u0000-\u001f\u007f]+$/.test(parts[7])
     && parts[8] === "";
 }
 
@@ -117,12 +118,12 @@ export function powerNeedsConfirm(action) {
 // the detail view, which adds suspend and resume. `paused` comes from the
 // detail view's own status call (qmpstatus); the cluster-wide record reports a
 // paused VM as running, so the list cannot tell and offers nothing that would
-// need to. A locked guest (backup, migration, snapshot) offers nothing: Proxmox
-// would refuse. Containers have no suspend or resume, which Proxmox still
+// need to. A locked guest (backup, migration, snapshot) and a template offer
+// nothing: Proxmox would refuse. Containers have no suspend or resume, which Proxmox still
 // marks experimental for them.
 /** @param {Guest} guest @param {boolean} paused @param {string} view @returns {string[]} */
 export function powerActions(guest, paused, view) {
-  if (!guest || guest.lock) return []
+  if (!guest || guest.lock || guest.template) return []
   var qemu = guest.type === "qemu"
   var detail = view === "guest"
   if (guest.status === STOPPED) return ["start"]
@@ -141,13 +142,15 @@ export function nodePowerActions(node) {
 
 // What confirming a node's action does, with the number of guests it takes
 // along. Every guest on it goes down, which is easy to forget from a button.
-/** @param {string} action @param {PveNode} node @param {Guest[]} guests @returns {string} */
-export function nodeQuestion(action, node, guests) {
+// `canWake` is whether Omaprox knows how to turn this host on again.
+/** @param {string} action @param {PveNode} node @param {Guest[]} guests @param {boolean} [canWake] @returns {string} */
+export function nodeQuestion(action, node, guests, canWake) {
   var running = guests.filter(function(g) { return g.node === node.name && g.status === RUNNING }).length
   return (running === 0 ? "No guest is running on it."
       : running === 1 ? "The guest running on it stops too."
       : "The " + running + " guests running on it stop too.")
-    + (action === "shutdown" ? " Nothing here can turn the host back on."
+    + (action === "shutdown" ? (canWake ? " Turning it back on from here only works on its own network."
+        : " Nothing here can turn the host back on.")
       : " Only guests set to start at boot come back by themselves.")
 }
 

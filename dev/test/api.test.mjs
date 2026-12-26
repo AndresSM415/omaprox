@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as Address from "../../core/address.mjs";
 import * as Transport from "../../core/transport.mjs";
 import * as Files from "../../core/files.mjs";
+import * as Format from "../../core/format.mjs";
 import * as NodePage from "../../cluster/node.mjs";
 import * as GuestConfig from "../../guest/config.mjs";
 import * as Permissions from "../../power/permissions.mjs";
@@ -87,12 +88,14 @@ test("agent address: first routable IP literal; loopback, link-local and junk sk
   assert.equal(GuestConfig.readAgentAddress(null), "");
 });
 
-test("resolveAddress: override, config, agent, stored, then the name; invalid sources skipped", () => {
+test("resolveAddress: override, typed, config, agent, then the name; invalid sources skipped", () => {
   const g = { vmid: 101, name: "win11" };
   const cfg = { address: "10.0.0.2" };
   assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", { 101: "10.0.0.1" }, {})), { address: "10.0.0.1", known: true });
   assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", {}, {})), { address: "10.0.0.2", known: true });
-  assert.deepEqual(plain(Console.resolveAddress(g, null, "10.0.0.3", {}, { 101: "10.0.0.4" })), { address: "10.0.0.3", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "10.0.0.3", {}, {})), { address: "10.0.0.3", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, cfg, "172.17.0.1", {}, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true },
+    "an address typed at the prompt is not overruled by the one it replaced");
   assert.deepEqual(plain(Console.resolveAddress(g, null, "", null, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true });
   assert.deepEqual(plain(Console.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { 101: "-o" })), { address: "win11", known: false });
 });
@@ -366,4 +369,50 @@ test("wake: the store reads back what the helper writes, and skips what is not t
   const store = Wake.parseWakeStore("# note\npve.lan = A1:B2:C3:00:00:01 pve\n10.0.0.9 = nonsense pve\n10.0.0.8 = a1:b2:c3:00:00:02 a/b\n");
   assert.deepEqual(plain(store), { "pve.lan": { mac: "a1:b2:c3:00:00:01", name: "pve" } });
   assert.equal(store["constructor"], undefined);
+});
+
+test("hosts: a bare IPv6 address gets its brackets", () => {
+  assert.equal(Address.apiBase("fd00::1"), "https://[fd00::1]:8006/api2/json");
+  assert.equal(Address.apiBase("https://[fd00::1]:8443/"), "https://[fd00::1]:8443/api2/json");
+  assert.equal(Address.hostAuthority("fd00::1"), "[fd00::1]");
+  assert.equal(Address.hostError("fd00::1"), "");
+  assert.equal(Address.apiBase("pve.lan:8443"), "https://pve.lan:8443/api2/json");
+});
+
+test("responses: a long error message is cut and cleaned", () => {
+  const long = Transport.parseResponse(JSON.stringify({ message: "x\u001b]52;" + "y".repeat(5e6) }) + "\n500").error;
+  assert.equal(long.length, 255);
+  assert.doesNotMatch(long, /[\u0000-\u001f]/);
+});
+
+test("power: a task of any user Proxmox allows is followed", () => {
+  const task = (user) => Power.validUpid("UPID:pve:0001:0002:0003:qmstart:101:" + user + ":", "pve");
+  for (const user of ["john+pve@ldap!omaprox", "jöhn@ad!omaprox", "o'neil@ad!x", "root@pam!omaprox"]) assert.equal(task(user), true, user);
+  for (const user of ["a b@pam", "a/b@pam", "a\n@pam", "a\u0007@pam", ""]) assert.equal(task(user), false, JSON.stringify(user));
+});
+
+test("guest agent: no address that means this computer, however it is written", () => {
+  const says = (ip) => GuestConfig.readAgentAddress({ result: [{ name: "eth0", "ip-addresses": [{ "ip-address": ip }] }] });
+  for (const ip of ["0.0.0.0", "127.0.0.1", "::", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "169.254.1.1", "fe80::1", "FEBF::1"]) assert.equal(says(ip), "", ip);
+  for (const ip of ["10.0.0.5", "fd00::1", "2001:db8::1", "::ffff:10.0.0.5"]) assert.equal(says(ip), ip);
+});
+
+test("guest config: an OS type that is not one is still text", () => {
+  for (const t of ["constructor", "__proto__", "toString"]) assert.equal(typeof GuestConfig.readConfig("lxc", { ostype: t }).osLabel, "string", t);
+  assert.ok(GuestConfig.readConfig("lxc", { ostype: "x".repeat(5e6), features: "y".repeat(5e6) }).features.length <= Format.MAX_TEXT);
+});
+
+test("settings: ~ in a path means the home folder", () => {
+  assert.equal(Files.expandHome("~/pve/token", "/home/me"), "/home/me/pve/token");
+  for (const p of ["/etc/~/x", "~other/x", "", "a/~"]) assert.equal(Files.expandHome(p, "/home/me"), p);
+});
+
+test("answers: a field of the wrong shape is nothing, and never takes the answer with it", () => {
+  const odd = JSON.parse('{"toString": null, "valueOf": null}');
+  for (const v of [odd, [odd], null, undefined, {}, []]) assert.deepEqual([Format.textOf(v), Format.numberOf(v), Format.cleanText(v)], ["", 0, ""]);
+  assert.deepEqual([Format.textOf(7), Format.numberOf("7"), Format.numberOf("1e999")], ["7", 7, 0]);
+  assert.equal(Transport.parseResponse(JSON.stringify({ errors: { vmid: odd } }) + "\n400").error, "vmid: ");
+  assert.equal(GuestConfig.readAgentAddress({ result: [null, odd, { name: odd, "ip-addresses": [null, odd, { "ip-address": odd }, { "ip-address": "10.0.0.5" }] }] }), "10.0.0.5");
+  assert.equal(GuestConfig.readConfig("qemu", { ostype: odd, agent: odd, onboot: odd, cores: odd }).osLabel, "vm");
+  assert.equal(Wake.wakeAddress({ wakeonlan: odd }) + Wake.answeringNode([{ type: "node", local: 1, name: odd }]), "");
 });

@@ -1,6 +1,7 @@
 import QtQuick
 import "../core"
 import "../core/transport.mjs" as Transport
+import "../core/format.mjs" as Format
 import "../cluster/cluster.mjs" as Cluster
 import "permissions.mjs" as Permissions
 import "power.mjs" as Power
@@ -68,7 +69,7 @@ Item {
   property var task: null
 
   // Which host and token requests belong to. forget() moves it on, and every
-  // answer checks it, so nothing sent with one host or token is ever acted on,
+  // answer checks it, the service's own requests included, so nothing sent with one host or token is ever acted on,
   // or followed up, with another.
   property int session: 0
 
@@ -192,7 +193,8 @@ Item {
       return
     }
     power.question = { key: service.selectedKey, action: action, name: node.name, view: "node",
-                       ask: Power.nodeQuestion(action, node, service.guests), since: Date.now() }
+                       ask: Power.nodeQuestion(action, node, service.guests,
+                         !!service.wake.entry && service.wake.entry.name === node.name), since: Date.now() }
   }
 
   function confirm() {
@@ -254,7 +256,7 @@ Item {
         power.finish(true, "")
         return
       }
-      var upid = response.data === undefined || response.data === null ? "" : String(response.data)
+      var upid = Format.textOf(response.data)
       if (upid === "") { power.finish(true, ""); return }
       if (!Power.validUpid(upid, task.node)) {
         power.finish(false, "Proxmox answered with a task id that is not one, so it is not followed")
@@ -283,8 +285,8 @@ Item {
       if (session !== power.session || power.task !== task) return
       if (exitCode !== 0) return
       var response = Transport.parseResponse(text)
-      if (!response.ok || !response.data || String(response.data.status) !== "stopped") return
-      var exit = String(response.data.exitstatus || "")
+      if (!response.ok || !response.data || Format.textOf(response.data.status) !== "stopped") return
+      var exit = Format.cleanText(response.data.exitstatus)
       power.finish(exit === "OK" || exit.indexOf("WARNINGS") === 0, exit)
     })
   }

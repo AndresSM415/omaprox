@@ -5,6 +5,7 @@
 // the node's options), so a filled-in field is both the address and the owner
 // saying this host may be woken.
 import { PLAIN_NAME, apiBase } from "../core/address.mjs";
+import { numberOf, textOf } from "../core/format.mjs";
 
 /** @param {string} host @returns {string} */
 export function clusterStatusUrl(host) { return apiBase(host) + "/cluster/status"; }
@@ -22,8 +23,8 @@ export function answeringNode(data) {
   if (!Array.isArray(data)) return "";
   for (var i = 0; i < data.length; i++) {
     var item = data[i];
-    if (item && item.type === "node" && Number(item.local) === 1 && PLAIN_NAME.test(String(item.name)))
-      return String(item.name);
+    if (item && item.type === "node" && numberOf(item.local) === 1 && PLAIN_NAME.test(textOf(item.name)))
+      return textOf(item.name);
   }
   return "";
 }
@@ -36,7 +37,7 @@ export var MAC_ADDRESS = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 // something for the server to say.
 /** @param {any} data @returns {string} */
 export function wakeAddress(data) {
-  var parts = String((data && data.wakeonlan) || "").split(",");
+  var parts = textOf(data ? data.wakeonlan : "").split(",");
   for (var i = 0; i < parts.length; i++) {
     var value = parts[i].trim().replace(/^mac=/, "");
     if (MAC_ADDRESS.test(value)) return value.toLowerCase();
@@ -58,9 +59,6 @@ export function parseWakeStore(text) {
   return out;
 }
 
-// A node's detail is built from the cluster-wide record alone: the one call
-// already carries cpu, memory, disk and uptime for every node, so nothing
-// extra has to be fetched to fill this screen.
 // The host has stopped answering and its address is known: a line saying so and
 // a button to turn it on, or how the attempt is going.
 /** @param {{name: string, waking: boolean, problem: string}} wake @param {boolean} selectable @returns {Row} */

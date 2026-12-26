@@ -58,6 +58,13 @@ export function parseCredentials(text) {
   return out;
 }
 
+// A path from the settings, where `~` is written as anyone would. Nothing here
+// goes through a shell that would expand it.
+/** @param {string} path @param {string} home @returns {string} */
+export function expandHome(path, home) {
+  return path === "~" || path.indexOf("~/") === 0 ? home + path.slice(1) : path;
+}
+
 // Local files are read by size-capped processes, never whole. The token file
 // holds two short lines and the stores a line per guest, so anything far
 // larger is not what it should be, and reading it all into the desktop shell

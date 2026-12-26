@@ -2,7 +2,7 @@
 # Open a remote desktop, asking for an address and credentials once each and
 # remembering both.
 #
-#   omaprox-rdp [--vmid N] <address> <label> [extra xfreerdp args...]
+#   omaprox-rdp [--vmid N] [--user NAME] <address> <label> [extra xfreerdp args...]
 #
 # Run with no terminal attached (which is how the bar launches it) this is
 # silent when it already knows the address and the credentials: the desktop
@@ -37,6 +37,10 @@
 set -uo pipefail
 
 VMID=""
+# The username to offer when none is saved for the address (the rdpUser
+# setting). Only ever an offer: a second /u: beside the one a saved password
+# belongs to would send that password under another name.
+DEFAULT_USER=""
 while [[ ${1:-} == --* ]]; do
   case $1 in
     # Everything after this is data. The panel emits it, and without it a
@@ -47,6 +51,9 @@ while [[ ${1:-} == --* ]]; do
     --vmid)
       [[ $# -ge 2 ]] || { echo "--vmid needs a value" >&2; exit 2; }
       VMID=$2; shift 2 ;;
+    --user)
+      [[ $# -ge 2 ]] || { echo "--user needs a value" >&2; exit 2; }
+      DEFAULT_USER=$2; shift 2 ;;
     *) break ;;
   esac
 done
@@ -324,6 +331,10 @@ freerdp_env() {
     "$trust/certificates.json" "$trust/settings-defaults-client.json"
     "$FREERDP_HOME/no-ca" "$FREERDP_HOME/no-ca.pem")
   mkdir -p -- "$trust" || return 1
+  # One at a time: two desktops opened together would empty and refill the same
+  # folder under each other. The lock goes when this function's subshell ends.
+  local lock
+  exec {lock}>"$FREERDP_HOME/lock" && flock -w 5 "$lock" || return 1
   rm -rf -- "${gone[@]}" 2>/dev/null
   for p in "${gone[@]}"; do
     if [[ -e $p || -L $p ]]; then return 1; fi
@@ -392,7 +403,11 @@ reachable() {
   timeout 6 bash -c 'exec 3<>"$1"' _ "/dev/tcp/$host/$port" 2>/dev/null
 }
 
-REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|ACCESS_DENIED|AUTHENTICATION_FAILED)"
+REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|WRONG_PASSWORD|AUTHENTICATION_FAILED)"
+# Refused for the account's sake and not the password's: locked out, disabled,
+# expired, not allowed at this hour. The password may well be right, so a saved
+# one is kept.
+ACCOUNT_RE="ERRCONNECT_(ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|LOGON_TYPE_NOT_GRANTED|ACCESS_DENIED)"
 # The certificate is not the pinned one. FreeRDP aborts the TLS handshake
 # within milliseconds, before CredSSP sends anything, but does not always exit
 # afterwards, so this has to be matched rather than waited out.
@@ -473,7 +488,8 @@ confirm_fingerprint() {
 # 5 = a system FreeRDP policy is present, so nothing was started for either,
 # 6 = connected to a machine that does not use NLA, so the password was never
 # checked, 7 = still connecting with no verdict after the watch window,
-# 8 = FreeRDP ended without a verdict. Only 0 is a login worth remembering.
+# 8 = FreeRDP ended without a verdict, 9 = Windows refused the account rather
+# than the password. Only 0 is a login worth remembering, only 1 one to forget.
 #
 # There is deliberately no separate +auth-only probe. Authenticating, dropping
 # the connection and immediately reconnecting makes Windows spend a minute or
@@ -501,7 +517,8 @@ launch_watched() {
   # through /args-from:stdin, and the name is unlinked the moment the descriptor
   # is open, so the secret spends as little time on disk as it takes FreeRDP to
   # consume it.
-  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 1; }
+  # Not a refusal by the machine: 8, so that a saved password is not forgotten.
+  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 8; }
 
   # setsid so the session survives this script and the terminal that ran it.
   # The shell records FreeRDP's own pid, so a session refused at the handshake
@@ -534,6 +551,7 @@ launch_watched() {
       verdict=3; break
     fi
     if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1; break; fi
+    if grep -qE "$ACCOUNT_RE" "$log" 2>/dev/null; then verdict=9; break; fi
     if grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0; break; fi
     if grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6; break; fi
     if [[ -n $pid ]] && ! kill -0 "$pid" 2>/dev/null; then
@@ -543,6 +561,7 @@ launch_watched() {
       sleep 0.3
       if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then verdict=3
       elif grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1
+      elif grep -qE "$ACCOUNT_RE" "$log" 2>/dev/null; then verdict=9
       elif grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0
       elif grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6
       else verdict=8; fi
@@ -551,6 +570,15 @@ launch_watched() {
     sleep 0.25
     ((waited++))
   done
+
+  # Which of the account's problems it was, for the terminal to say.
+  ACCOUNT_PROBLEM=""
+  if ((verdict == 9)); then
+    ACCOUNT_PROBLEM=$(grep -oE "$ACCOUNT_RE" "$log" | head -1)
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM#ERRCONNECT_}
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM,,}
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM//_/ }
+  fi
 
   # The log is dropped, not read further: capped_log keeps the session's
   # output from growing it, and the name goes now.
@@ -600,7 +628,7 @@ ask() {
     # first, then re-read: whatever is saved against the *new* address is what
     # should be prefilled below.
     set_schema
-    default_user=$(attribute username) || default_user=""
+    default_user=$(attribute username) || default_user=$DEFAULT_USER
     default_domain=$(attribute domain) || default_domain=""
   fi
 
@@ -665,7 +693,7 @@ if [[ ! -t 0 ]]; then
       case $? in
         0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # login accepted, migrate any legacy entry
         6|7) exit 0 ;;        # session up, login not confirmed: nothing saved, nothing forgotten
-        2|3|4|5|8) ;;         # host down, certificate changed, no FreeRDP home, system policy or no verdict — the terminal says which; the password is not the problem
+        2|3|4|5|8|9) ;;       # host down, certificate changed, no FreeRDP home, system policy, no verdict or a refused account — the terminal says which; the password is not the problem
         *) forget ;;          # refused — stop trying them and ask again
       esac
     fi
@@ -673,7 +701,8 @@ if [[ ! -t 0 ]]; then
 
   vmid_args=()
   [[ -n $VMID ]] && vmid_args=(--vmid "$VMID")
-  quoted=$(printf '%q ' "$0" ${vmid_args[@]+"${vmid_args[@]}"} "$ADDRESS" "$LABEL" \
+  [[ -n $DEFAULT_USER ]] && vmid_args+=(--user "$DEFAULT_USER")
+  quoted=$(printf '%q ' "$0" ${vmid_args[@]+"${vmid_args[@]}"} -- "$ADDRESS" "$LABEL" \
     ${EXTRA_ARGS+"${EXTRA_ARGS[@]}"})
   exec setsid uwsm-app -- xdg-terminal-exec \
     --app-id=org.omarchy.terminal \
@@ -690,7 +719,7 @@ set_schema
 
 ((HAVE_KEYRING)) || echo "  secret-tool not found — credentials cannot be saved."
 
-USERNAME=$(attribute username) || USERNAME=""
+USERNAME=$(attribute username) || USERNAME=$DEFAULT_USER
 DOMAIN=$(attribute domain) || DOMAIN=""
 PASSWORD=""
 WEBPAGE=$(lookup_webpage) || WEBPAGE=""
@@ -816,6 +845,15 @@ for attempt in 1 2 3; do
       echo "ended"
       echo
       echo "  The connection ended before the login was confirmed. Nothing was saved."
+      echo
+      read -rp "  press enter to close "
+      exit 1
+      ;;
+    9)
+      echo "refused"
+      echo
+      echo "  Windows refused this account, not the password: $ACCOUNT_PROBLEM."
+      echo "  Nothing saved was changed. Fix the account in Windows, then try again."
       echo
       read -rp "  press enter to close "
       exit 1

@@ -163,7 +163,7 @@
         "key": "agentAddresses",
         "type": "enum",
         "label": "Read VM addresses from the guest agent",
-        "description": "Off by default: this is the one call that needs VM.Monitor rather than VM.Audit, so leaving it Off keeps the token strictly read-only. With it Off, a VM console falls back to the guest's name as a hostname.",
+        "description": "Off by default: this is the one call that needs more than VM.Audit. PVEAuditor is enough on Proxmox 9; Proxmox 8 also needs VM.Monitor. With it Off, a VM console falls back to the guest's name as a hostname.",
         "options": [
           "Off",
           "On"

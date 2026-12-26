@@ -390,7 +390,7 @@ Everything else lives in the widget's entry in
 | `caCert` | `pve-root-ca.pem` beside the token, if present | PEM for the CA that signed the Proxmox certificate; without one, the system's CAs. The certificate is always verified |
 | `nodeSshUser` | `root` | user for the container console, which lands on the node |
 | `guestSshUser` | `root` | user for the Linux VM console, which lands on the guest |
-| `rdpUser` | — | Windows username, so FreeRDP asks only for the password. No password setting exists by design |
+| `rdpUser` | — | the Windows username to offer when none is saved yet. No password setting exists by design |
 | `lxcConsoleCommand` | `ssh -t {nodeUser}@{node} pct enter {vmid}` | container console, runs in a floating terminal |
 | `vmConsoleCommand` | `ssh -t {guestUser}@{address}` | Linux VM console, runs in a floating terminal |
 | `rdpCommand` | `xfreerdp3 /v:{address} /dynamic-resolution +clipboard` | Windows console, launched directly |
@@ -398,7 +398,7 @@ Everything else lives in the widget's entry in
 | `smoothMeters` | `On` | glide the CPU/memory bars between values instead of snapping |
 | `showRunningCount` | `On` | show the number of running guests beside the bar icon |
 | `showTemplates` | `Off` | templates never run, so they would be permanently dark rows |
-| `agentAddresses` | `Off` | read VM addresses from the guest agent; needs `VM.Monitor` |
+| `agentAddresses` | `Off` | read VM addresses from the guest agent; `PVEAuditor` is enough on Proxmox 9, Proxmox 8 also needs `VM.Monitor` |
 | `addresses` | — | per-vmid address overrides, keyed by vmid as a string — usually unnecessary, since the console prompts for and remembers an address itself the first time it needs one |
 
 Placeholders for the three command templates: `{vmid}` `{name}` `{node}`

@@ -118,10 +118,9 @@ Item {
         // "--" closes the option list. Without it an address the cluster
         // supplied that merely looks like a flag is parsed as one, and the
         // helper takes its vmid from the argument after it.
-        Quickshell.execDetached([
-          service.helperPath("omaprox-rdp"), "--vmid", String(guest.vmid), "--",
-          resolved.known ? address : "", guest.name
-        ].concat(service.rdpUser !== "" ? ["/u:" + service.rdpUser] : []))
+        Quickshell.execDetached([service.helperPath("omaprox-rdp"), "--vmid", String(guest.vmid)]
+          .concat(service.rdpUser !== "" ? ["--user", service.rdpUser] : [])
+          .concat(["--", resolved.known ? address : "", guest.name]))
         service.flashStatus(resolved.known ? "RDP: " + address : "RDP: " + guest.name + " — resolving address")
         return true
       }
@@ -215,7 +214,8 @@ Item {
   // is pressed rather than by nothing happening at all.
   Process {
     id: rdpProbe
-    command: ["bash", "-lc", "command -v xfreerdp3 >/dev/null 2>&1 || command -v xfreerdp >/dev/null 2>&1"]
+    // The one name bin/omaprox-rdp starts: FreeRDP 2's `xfreerdp` is not it.
+    command: ["bash", "-lc", "command -v xfreerdp3 >/dev/null 2>&1"]
     running: true
     onExited: function(exitCode) { consoles.rdpAvailable = exitCode === 0 }
   }

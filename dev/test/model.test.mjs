@@ -315,3 +315,26 @@ test("wake: a host that is off leads the overview and takes over its own page", 
   assert.equal(page({ wake: wake({ name: "pve2" }) }).length, 0, "another host's page");
   assert.equal(page({ nodeGoing: "reboot" })[0].pending, "rebooting…", "restarting, so nothing to turn on");
 });
+
+test("splitResources: no text from the cluster is longer than the cap", () => {
+  const wide = "w".repeat(5e6);
+  const split = Cluster.splitResources([{ type: "qemu", vmid: 1, name: wide, node: wide, status: wide, lock: wide, pool: wide },
+    { type: "node", node: wide, status: wide }], {});
+  for (const v of [...Object.values(split.guests[0]), ...Object.values(split.nodes[0])])
+    if (typeof v === "string") assert.ok(v.length <= Format.MAX_TEXT, v.length + " characters");
+});
+
+test("alerts: a node inside the clearing band is in the list as well as in the count", () => {
+  const node = { name: "pve", status: "online", cpu: 0.1, maxcpu: 4, mem: 87, maxmem: 100, disk: 1, maxdisk: 2, uptime: 9 };
+  const s = state({ nodes: [node], thresholds: { memWarn: 0.9, memClear: 0.84 }, alarmMemo: { "node/pve": true } });
+  assert.equal(Health.alarmCount(s), 1);
+  assert.equal(Views.buildRows(s).filter((r) => r.key === "alert/node/pve").length, 1);
+  assert.equal(Views.buildRows(Object.assign({}, s, { alarmMemo: {} })).filter((r) => r.key === "alert/node/pve").length, 0);
+});
+
+test("power: a template offers nothing, and the host's question knows about waking it", () => {
+  assert.deepEqual(plain(Power.powerActions(guest({ status: "stopped", template: true }), false, "list")), []);
+  const node = { name: "pve", status: "online" };
+  assert.match(Power.nodeQuestion("shutdown", node, [], true), /only works on its own network\.$/);
+  assert.match(Power.nodeQuestion("shutdown", node, [], false), /Nothing here can turn the host back on\.$/);
+});

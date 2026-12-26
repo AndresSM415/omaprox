@@ -128,6 +128,21 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
 - **A closed panel holds no rows and no content** (0.4.0). The `Loader` in
   `Panel.qml` builds them on opening and drops them after the closing fade
   (`showing`), so nothing outside it may name an item inside it.
+- **The cursor is on a guest, not on a line** (0.4.0). A poll that puts a row
+  in, such as a new alert, moves every guest below it. The cursor kept its line
+  number, and `s` started a guest nobody had chosen. `Panel.followCursor` puts
+  it back on its row by key, or takes it off the list when the row is gone.
+- **Every field of an answer is read as what it should be** (0.4.0).
+  `Format.textOf` and `numberOf`, never `String()` or `Number()`: those throw on
+  `{"toString": null}`, and one such field lost the whole answer. Text is cut
+  at 256 characters where it enters (`cleanText`), because the 8 MB cap on a
+  response still let one 5 MB name hold the shell for two seconds per layout.
+- **Another host is another cluster** (0.4.0). `onHostChanged` drops everything
+  the last one said, and every answer is checked against the session it was
+  asked in (`Service.current`).
+- **A refused account is not a refused password** (0.4.0). Locked, disabled or
+  expired is verdict 9 in `bin/omaprox-rdp` and keeps what is saved; only a
+  refused login forgets it.
 - **A question goes when its view does** (0.4.0). One asked in a guest's view
   used to survive opening a search, where Enter on a result would have
   confirmed it unseen (`Panel.dropStalePowerQuestion`).
