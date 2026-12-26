@@ -25,7 +25,7 @@ Item {
   // Whether this guest's web button goes somewhere of its own or to the
   // Proxmox page for it. Both are worth a button; only one is worth saying
   // out loud.
-  readonly property bool hasOwnPage: !!(entry.guest && Pve.hasCustomWebPage(entry.guest))
+  readonly property bool hasOwnPage: !!(entry.guest && Pve.consoles.hasWebPage(entry.guest))
   // On the row under the cursor, a guest the token may power trades its
   // figures for its power buttons, or for the question one of them asked.
   // Keyed by the guest rather than the row, so the copy under NEEDS
@@ -33,7 +33,7 @@ Item {
   readonly property bool hasCursor: entry.panel.cursorActive && entry.panel.cursorIndex === entry.rowIndex
   readonly property string guestKey: entry.guest ? Cluster.guestKey(entry.guest) : ""
   readonly property bool confirming: entry.hasCursor && entry.guestKey !== ""
-    && !!Pve.powerConfirm && Pve.powerConfirm.view === "list" && Pve.powerConfirm.key === entry.guestKey
+    && !!Pve.power.question && Pve.power.question.view === "list" && Pve.power.question.key === entry.guestKey
   readonly property bool showPower: entry.hasCursor && !entry.confirming
     && !!(entry.row && entry.row.powerActions && entry.row.powerActions.length > 0)
   // Room for both buttons. Widening the inset rather than overlaying them
@@ -160,7 +160,7 @@ Item {
     bordered: true
     onClicked: {
       entry.panel.setCursor(entry.rowIndex)
-      if (entry.guest && Pve.openConsole(entry.guest)) entry.panel.close()
+      if (entry.guest && Pve.consoles.openGuest(entry.guest)) entry.panel.close()
     }
   }
 
@@ -186,7 +186,7 @@ Item {
         bordered: true
         onClicked: {
           entry.panel.setCursor(entry.rowIndex)
-          Pve.requestPower(entry.guest, modelData, "list")
+          Pve.power.request(entry.guest, modelData, "list")
         }
       }
     }
@@ -203,7 +203,7 @@ Item {
     Text {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
-      text: entry.confirming ? Power.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "?" : ""
+      text: entry.confirming ? Power.powerWords(Pve.power.question.action).label.toLowerCase() + "?" : ""
       color: Commons.Color.accent
       font.family: entry.panel.fontFamily
       font.pixelSize: Style.font.caption
@@ -218,7 +218,7 @@ Item {
       fontSize: Style.font.bodySmall
       size: Style.space(20)
       bordered: true
-      onClicked: Pve.confirmPower()
+      onClicked: Pve.power.confirm()
     }
 
     PanelActionButton {
@@ -230,7 +230,7 @@ Item {
       fontSize: Style.font.bodySmall
       size: Style.space(20)
       bordered: true
-      onClicked: Pve.cancelPower()
+      onClicked: Pve.power.cancel()
     }
   }
 }

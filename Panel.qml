@@ -343,12 +343,12 @@ Panel {
   // owner.close(), i.e. through here. While pinned it is a no-op; every
   // explicit close (bar icon toggle, IPC) goes via forceClose() instead.
   function close() {
-    Pve.cancelPower()
+    Pve.power.cancel()
     if (!pinned) controller.hide()
   }
 
   function forceClose() {
-    Pve.cancelPower()
+    Pve.power.cancel()
     pinned = false
     controller.hide()
   }
@@ -398,7 +398,7 @@ Panel {
   }
 
   function moveCursor(dx, dy) {
-    Pve.cancelPower()
+    Pve.power.cancel()
     pointerActive = false
     cursorActive = true
     if (dy !== 0 && rows.length > 0) {
@@ -533,8 +533,8 @@ Panel {
   // one about a node, which takes every guest on it down: that needs a `y` or
   // a click, and Enter does nothing until it is answered.
   function enterAnswers() {
-    if (!Pve.powerConfirm) return false
-    if (Pve.powerConfirm.view !== "node") Pve.confirmPower()
+    if (!Pve.power.question) return false
+    if (Pve.power.question.view !== "node") Pve.power.confirm()
     return true
   }
 
@@ -546,11 +546,11 @@ Panel {
     var row = currentRow
     if (!row) return
     if (row.kind === "note") {
-      if (row.copy) Pve.copyToClipboard(row.copy, "command")
-      else if (row.link) Pve.openUrl(row.link)
+      if (row.copy) Pve.consoles.copy(row.copy, "command")
+      else if (row.link) Pve.consoles.openUrl(row.link)
       return
     }
-    if (row.guestKey === "wake") { Pve.wakeHost(); return }
+    if (row.guestKey === "wake") { Pve.wake.turnOn(); return }
     // From the list, Enter drills into a guest or a node; once inside, it has
     // nowhere left to go and opens the web UI instead.
     if (!inGuest && !inNode && (row.kind === "guest" || row.kind === "node")) {
@@ -562,16 +562,16 @@ Panel {
 
   function openWebUi() {
     var guest = actionGuest
-    if (guest) { Pve.openWebUi(guest); close(); return }
+    if (guest) { Pve.consoles.openGuestPage(guest); close(); return }
     var node = Pve.selectedNode
-    if (node) { Pve.openNodeWebUi(node.name); close(); return }
+    if (node) { Pve.consoles.openNodePage(node.name); close(); return }
     var row = currentRow
     if (row && (row.kind === "node" || row.vtype === "node")) {
-      Pve.openNodeWebUi(row.name || row.node)
+      Pve.consoles.openNodePage(row.name || row.node)
       close()
       return
     }
-    if (Pve.host !== "") { Pve.openUrl(Address.normalizeHost(Pve.host)); close() }
+    if (Pve.host !== "") { Pve.consoles.openUrl(Address.normalizeHost(Pve.host)); close() }
   }
 
   // s, R and z. Each means one action for the guest under the cursor (or the
@@ -579,24 +579,24 @@ Panel {
   // nothing for a guest that offers none — so on a read-only token they are
   // dead keys, exactly as before.
   function powerKey(key) {
-    if (key === "s" && Pve.wake && (inNode ? Pve.selectedNode.name === Pve.wake.name
+    if (key === "s" && Pve.wake.offer && (inNode ? Pve.selectedNode.name === Pve.wake.offer.name
         : cursorActive && currentRow && currentRow.guestKey === "wake")) {
-      Pve.wakeHost()
+      Pve.wake.turnOn()
       return
     }
     if (inNode) {
-      if (key !== "z") Pve.requestNodePower(key === "s" ? "shutdown" : "reboot")
+      if (key !== "z") Pve.power.requestNode(key === "s" ? "shutdown" : "reboot")
       return
     }
     var guest = actionGuest
     if (!guest) return
     var view = inGuest ? "guest" : "list"
-    var offered = Pve.powerActionsFor(guest, view)
+    var offered = Pve.power.actionsFor(guest, view)
     var wanted = key === "s" ? ["start", "shutdown"]
       : key === "R" ? ["reboot"]
       : view === "guest" ? ["suspend", "resume"] : []
     for (var i = 0; i < wanted.length; i++) {
-      if (offered.indexOf(wanted[i]) >= 0) { Pve.requestPower(guest, wanted[i], view); return }
+      if (offered.indexOf(wanted[i]) >= 0) { Pve.power.request(guest, wanted[i], view); return }
     }
   }
 
@@ -609,14 +609,14 @@ Panel {
   function dropStalePowerQuestion() {
     // A closed panel on another monitor sees the question too, and has no say.
     if (!opened) return
-    var pending = Pve.powerConfirm
+    var pending = Pve.power.question
     if (!pending) return
     if (pending.view !== "list") {
-      if (filter !== "" || Pve.selectedKey !== pending.key) Pve.cancelPower()
+      if (filter !== "" || Pve.selectedKey !== pending.key) Pve.power.cancel()
       return
     }
     var guest = root.cursorActive ? root.actionGuest : null
-    if (!guest || Cluster.guestKey(guest) !== pending.key) Pve.cancelPower()
+    if (!guest || Cluster.guestKey(guest) !== pending.key) Pve.power.cancel()
   }
 
   // Checked against the shipped Nerd Font's charset: play, power, rotate, pause.
@@ -646,8 +646,8 @@ Panel {
 
   // The detail view's power keys, for the legend: only what is offered there.
   function powerLegend() {
-    if (inNode && Pve.wake && !Pve.wake.waking && Pve.selectedNode.name === Pve.wake.name) return "   s turn on"
-    var actions = inNode ? Pve.nodeActions() : inGuest ? Pve.powerActionsFor(Pve.selectedGuest, "guest") : []
+    if (inNode && Pve.wake.offer && !Pve.wake.offer.waking && Pve.selectedNode.name === Pve.wake.offer.name) return "   s turn on"
+    var actions = inNode ? Pve.power.nodeActions() : inGuest ? Pve.power.actionsFor(Pve.selectedGuest, "guest") : []
     var out = ""
     for (var i = 0; i < actions.length; i++)
       out += "   " + powerKeyFor(actions[i]) + " " + Power.powerWords(actions[i]).label.toLowerCase()
@@ -656,13 +656,13 @@ Panel {
 
   function openConsole() {
     var guest = actionGuest
-    if (guest) { if (Pve.openConsole(guest)) close(); return }
+    if (guest) { if (Pve.consoles.openGuest(guest)) close(); return }
     // A node row in the list, or the node whose detail view is open.
     var row = currentRow
     var node = Pve.selectedNode
       || (row && row.kind === "node" ? Pve.nodeByName(row.name) : null)
       || (row && row.vtype === "node" ? Pve.nodeByName(row.node) : null)
-    if (node) { if (Pve.openNodeConsole(node)) close(); return }
+    if (node) { if (Pve.consoles.openNode(node)) close(); return }
     Pve.flashStatus("Nothing selected")
   }
 
@@ -677,11 +677,11 @@ Panel {
     if (!row) return
     var node = Pve.selectedNode
     if (node && !actionGuest) {
-      Pve.copyToClipboard(node.name, "node name")
+      Pve.consoles.copy(node.name, "node name")
       return
     }
     if (row.kind === "node" || row.vtype === "node") {
-      Pve.copyToClipboard(row.name || row.node, "node name")
+      Pve.consoles.copy(row.name || row.node, "node name")
       return
     }
     var guest = actionGuest
@@ -689,7 +689,7 @@ Panel {
     var key = Cluster.guestKey(guest)
     var address = Console.resolveAddress(guest, Pve.configs[key] || null,
       Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses).address
-    Pve.copyToClipboard(address, address === guest.name ? "guest name" : "address")
+    Pve.consoles.copy(address, address === guest.name ? "guest name" : "address")
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -704,7 +704,7 @@ Panel {
     Pve.openPanels += opened ? 1 : -1
     // A question goes with the panel that asked it: when that closes, or when
     // the panel opens on another monitor.
-    if (opened || Pve.openPanels === 0) Pve.cancelPower()
+    if (opened || Pve.openPanels === 0) Pve.power.cancel()
     if (!opened) return
     cursorActive = false
     cursorIndex = 0
@@ -775,14 +775,14 @@ Panel {
         caSource: Pve.caSource,
         tlsUntrusted: Pve.tlsUntrusted,
         caUnusable: Pve.caUnusable,
-        powerPermsLoaded: Pve.powerPerms !== null,
-        powerGuests: Pve.powerCount,
-        powerNode: Pve.powerNode,
+        powerPermsLoaded: Pve.power.perms !== null,
+        powerGuests: Pve.power.guestCount,
+        powerNode: Pve.power.nodeAllowed,
         hostDown: Pve.hostDown,
-        canWake: Pve.wakeEntry !== null,
-        wake: Pve.wake ? (Pve.wake.waking ? "waking" : Pve.wake.problem || "offered") : "",
-        powerQuestion: Pve.powerConfirm ? Pve.powerConfirm.action + " " + Pve.powerConfirm.name : "",
-        powerTask: Pve.powerTask ? Pve.powerTask.action + " " + Pve.powerTask.name : "",
+        canWake: Pve.wake.entry !== null,
+        wake: Pve.wake.offer ? (Pve.wake.offer.waking ? "waking" : Pve.wake.offer.problem || "offered") : "",
+        powerQuestion: Pve.power.question ? Pve.power.question.action + " " + Pve.power.question.name : "",
+        powerTask: Pve.power.task ? Pve.power.task.action + " " + Pve.power.task.name : "",
         hostError: Pve.hostError,
         credentialWarning: Pve.credentialWarning,
         configured: Pve.configured,
@@ -800,7 +800,7 @@ Panel {
         selectedKey: Pve.selectedKey,
         selectedAddress: Pve.selectedAddress,
         statusLoaded: Pve.guestStatus.key !== "",
-        rdpAvailable: Pve.rdpAvailable,
+        rdpAvailable: Pve.consoles.rdpAvailable,
         rows: root.rows.length,
         cursorIndex: root.cursorIndex,
         filter: root.filter
@@ -841,7 +841,7 @@ Panel {
     }
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) Pve.refresh()
-      else if (buttonCode === Qt.MiddleButton) { if (Pve.host !== "") Pve.openUrl(Address.normalizeHost(Pve.host)) }
+      else if (buttonCode === Qt.MiddleButton) { if (Pve.host !== "") Pve.consoles.openUrl(Address.normalizeHost(Pve.host)) }
       else root.toggle()
     }
   }
@@ -927,25 +927,25 @@ Panel {
         // Escape unwinds one level before it closes the panel, so it is never a
         // choice between losing your place and losing the panel.
         onCloseRequested: {
-          if (Pve.powerConfirm) { Pve.cancelPower(); return }
+          if (Pve.power.question) { Pve.power.cancel(); return }
           if (!root.goBack()) root.close()
         }
         onTabRequested: function(direction) { root.switchPanel(direction) }
         onTextKey: function(t) {
-          if (Pve.powerConfirm && t === "y") { Pve.confirmPower(); return }
+          if (Pve.power.question && t === "y") { Pve.power.confirm(); return }
           if (t === "/") {
-            Pve.cancelPower()
+            Pve.power.cancel()
             if (!root.inGuest && !root.inNode) root.rememberPlace()
             root.filtering = true
             Qt.callLater(function() { filterField.forceActiveFocus() })
           }
           // A manual refresh also re-reads what the token may do, so a grant or
           // revoke in Proxmox shows up without waiting for the next check.
-          else if (t === "r") { Pve.fetchPermissions(); Pve.learnWake(); Pve.refresh() }
+          else if (t === "r") { Pve.power.fetchPermissions(); Pve.wake.learn(); Pve.refresh() }
           else if (t === "t") root.openConsole()
           else if (t === "o") root.openWebUi()
           else if (t === "c") root.copyCurrent()
-          else if (t === "F") Pve.forgetCredentials(root.actionGuest)
+          else if (t === "F") Pve.consoles.forget(root.actionGuest)
           else if (t === "p") root.togglePin()
           else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
         }
@@ -1097,8 +1097,8 @@ Panel {
           readonly property string hints: {
             if (!Pve.configured) return "r retry   esc close"
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
-            if (Pve.powerConfirm)
-              return (Pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Power.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
+            if (Pve.power.question)
+              return (Pve.power.question.view === "node" ? "y " : "⏎/y ") + Power.powerWords(Pve.power.question.action).label.toLowerCase() + "   esc cancel"
             // "web" rather than "web ui": with a page pinned to the guest this
             // key stops going to Proxmox, and a legend still promising the
             // Proxmox UI would be describing the behaviour it replaced.
@@ -1114,7 +1114,7 @@ Panel {
             // find by drilling into a guest first.
             return "j/k move   ⏎ stats   t console   o web"
               + (root.canReset ? "   F reset" : "")
-              + (Pve.powerCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
+              + (Pve.power.guestCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
               + "   p pin   r refresh"
           }
           color: root.dim

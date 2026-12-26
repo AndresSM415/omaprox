@@ -51,8 +51,18 @@ function stripComments(text) {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
+/** @param {string} file @returns {Map<string, string>} each member of a component, and its type */
+const membersOf = (file) => new Map([...stripComments(readFileSync(base + file, "utf8"))
+  .matchAll(/^  (?:(?:readonly |required )*property ([\w<>.]+)|function) (\w+)/gm)].map((m) => [m[2], m[1] || ""]));
 const service = stripComments(readFileSync(base + "Service.qml", "utf8"));
-const members = new Set([...service.matchAll(/^  (?:(?:readonly |required )*property [\w<>.]+|function) (\w+)/gm)].map((m) => m[1]));
+const members = membersOf("Service.qml");
+// The service's features are components of ours, so their members count too.
+/** @type {Map<string, Map<string, string>>} */
+const features = new Map();
+for (const [name, type] of members) {
+  const file = qmlFiles.find((f) => f.endsWith(`/${type}.qml`));
+  if (file) features.set(name, membersOf(file));
+}
 if (!/^singleton Pve 1\.0 Service\.qml$/m.test(readFileSync(base + "qmldir", "utf8")) || !/^pragma Singleton$/m.test(service))
   fail("qmldir and Service.qml must agree that Pve is a singleton, or every monitor gets its own");
 
@@ -60,7 +70,7 @@ let uses = 0;
 for (const file of qmlFiles) {
   const text = stripComments(readFileSync(base + file, "utf8"));
   /** @type {Record<string, [string, Set<string>]>} */
-  const names = { Pve: ["Service.qml", members] };
+  const names = {};
   for (const m of text.matchAll(/^import "([^"]+\.m?js)" as (\w+)/gm)) {
     const target = join(dirname(file), m[1]);
     if (exported[target]) names[m[2]] = [target, exported[target]];
@@ -69,6 +79,23 @@ for (const file of qmlFiles) {
   }
   text.split("\n").forEach((line, i) => {
     if (/^\s*import\b/.test(line)) return;
+    // Pve.x and Pve.power.x from the panel, service.x and service.power.x from a
+    // feature, root.x and root.power.x inside the service itself.
+    for (const m of line.matchAll(/(?<![\w.])(?:Pve|\w+\.service|service|root)\.(\w+)(?:\.(\w+))?/g)) {
+      if (m[0].startsWith("root.") && file !== "Service.qml") continue;
+      uses++;
+      if (!members.has(m[1])) fail(`${file}:${i + 1} uses ${m[0]}, and Service.qml has no ${m[1]}`);
+      else if (m[2] && features.has(m[1]) && !features.get(m[1])?.has(m[2]))
+        fail(`${file}:${i + 1} uses ${m[0]}, and ${members.get(m[1])}.qml has no ${m[2]}`);
+    }
+    // A feature naming its own members: power.x in PowerActions.qml.
+    for (const [name, own] of features) {
+      if (!file.endsWith(`/${members.get(name)}.qml`)) continue;
+      for (const m of line.matchAll(new RegExp(`(?<![\\w.])${name}\\.(\\w+)`, "g"))) {
+        uses++;
+        if (!own.has(m[1])) fail(`${file}:${i + 1} uses ${m[0]}, which it does not have`);
+      }
+    }
     for (const m of line.matchAll(/(?<![\w.])([A-Z]\w*)\.([A-Za-z_$][\w$]*)/g)) {
       if (!names[m[1]]) continue;
       uses++;

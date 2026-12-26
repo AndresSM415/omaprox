@@ -17,8 +17,8 @@ Item {
 
   readonly property bool isNode: !!row && String(row.guestKey || "").indexOf("node/") === 0
   readonly property var guest: row && !isNode ? Pve.guestByKey(String(row.guestKey || "")) : null
-  readonly property var confirm: row && Pve.powerConfirm && Pve.powerConfirm.view !== "list"
-    && Pve.powerConfirm.key === row.guestKey ? Pve.powerConfirm : null
+  readonly property var confirm: row && Pve.power.question && Pve.power.question.view !== "list"
+    && Pve.power.question.key === row.guestKey ? Pve.power.question : null
 
   implicitHeight: powerColumn.implicitHeight + Style.spacing.lg
 
@@ -58,8 +58,8 @@ Item {
           fontFamily: power.panel.fontFamily
           fontSize: Style.font.bodySmall
           iconSize: Style.font.bodySmall
-          onClicked: modelData.id === "wake" ? Pve.wakeHost() : power.isNode ? Pve.requestNodePower(modelData.id)
-            : Pve.requestPower(power.guest, modelData.id, "guest")
+          onClicked: modelData.id === "wake" ? Pve.wake.turnOn() : power.isNode ? Pve.power.requestNode(modelData.id)
+            : Pve.power.request(power.guest, modelData.id, "guest")
         }
       }
     }
@@ -112,7 +112,7 @@ Item {
             foreground: power.panel.foreground
             fontFamily: power.panel.fontFamily
             fontSize: Style.font.bodySmall
-            onClicked: Pve.confirmPower()
+            onClicked: Pve.power.confirm()
           }
 
           Button {
@@ -121,7 +121,7 @@ Item {
             foreground: power.panel.dim
             fontFamily: power.panel.fontFamily
             fontSize: Style.font.bodySmall
-            onClicked: Pve.cancelPower()
+            onClicked: Pve.power.cancel()
           }
         }
       }

@@ -38,8 +38,8 @@ Item {
     onPointedChanged: if (pointed) note.panel.setCursor(note.rowIndex)
     onClicked: {
       note.panel.setCursor(note.rowIndex)
-      if (note.isCopy) Pve.copyToClipboard(note.row.copy, "command")
-      else if (note.isLink) Pve.openUrl(note.row.link)
+      if (note.isCopy) Pve.consoles.copy(note.row.copy, "command")
+      else if (note.isLink) Pve.consoles.openUrl(note.row.link)
     }
   }
 }
