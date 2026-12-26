@@ -178,8 +178,19 @@ Panel {
       rowModel.remove(desired.length, rowModel.count - desired.length)
   }
 
-  readonly property var currentRow: rows.length > 0 && cursorIndex >= 0 && cursorIndex < rows.length
-    ? rows[cursorIndex] : null
+  // Worked out by functions, which the change handlers below call too. In a
+  // handler a binding on the same change may not have run yet: read there, it
+  // still names the row the cursor was on before.
+  function rowAtCursor() {
+    return cursorIndex >= 0 && cursorIndex < rows.length ? rows[cursorIndex] : null
+  }
+  function guestChosen() {
+    if (Pve.selectedKey !== "" && filter === "") return Pve.guestByKey(Pve.selectedKey)
+    var row = cursorActive ? rowAtCursor() : null
+    return row && row.kind === "guest" && row.guest ? row.guest : null
+  }
+
+  readonly property var currentRow: rowAtCursor()
 
   // Rows that are actually results, as opposed to the "nothing matches" note
   // that occupies a row without being one. Counting raw rows made an empty
@@ -204,10 +215,7 @@ Panel {
 
   // The guest the console, web, reset and power keys apply to: the open one in
   // the detail view, or in a list the one the cursor is on.
-  readonly property var actionGuest: {
-    if (inGuest) return Pve.selectedGuest
-    return cursorRow && cursorRow.kind === "guest" && cursorRow.guest ? cursorRow.guest : null
-  }
+  readonly property var actionGuest: guestChosen()
 
   // What is missing, in the order you have to fix it. A panel that says
   // "not configured" and stops is a panel you have to go read a README for.
@@ -396,7 +404,8 @@ Panel {
 
   // Called wherever the cursor is put on a row on purpose.
   function holdCursor() {
-    cursorKey = currentRow ? String(currentRow.key || "") : ""
+    var row = rowAtCursor()
+    cursorKey = row ? String(row.key || "") : ""
   }
 
   // After the rows changed under it: back onto its own row, wherever that is
@@ -406,7 +415,8 @@ Panel {
   // moved into its place.
   function followCursor() {
     if (!cursorMeaningful || !cursorActive || cursorKey === "") return
-    if (currentRow && currentRow.key === cursorKey) return
+    var here = rowAtCursor()
+    if (here && here.key === cursorKey) return
     var guest = cursorKey.replace(/^alert\//, ""), at = -1
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].key === cursorKey) { at = i; break }
@@ -476,7 +486,13 @@ Panel {
   // Entering a guest or node from the list, or from search. The filter line
   // holds the keyboard while it is up, so it has to be dropped here or the
   // next keystroke resumes filtering.
+  // When the page last changed. A click right after it is the second half of a
+  // double click on the row, landing on whatever the page has there.
+  property double pageAt: 0
+  readonly property int settleMs: 400
+
   function finishDrill() {
+    pageAt = Date.now()
     pointerActive = false
     filter = ""
     filtering = false
@@ -579,6 +595,7 @@ Panel {
   // means it (`y`, or `s` again for a shutdown) or a click, and Enter does
   // nothing until it is answered.
   function enterAnswers() {
+    dropStalePowerQuestion()
     if (!Pve.power.question) return false
     if (Pve.power.question.view !== "node") Pve.power.confirm()
     return true
@@ -669,11 +686,13 @@ Panel {
     if (!opened) return
     var pending = Pve.power.question
     if (!pending) return
-    if (pending.view !== "list") {
-      if (filter !== "" || Pve.selectedKey !== pending.key) Pve.power.cancel()
+    var inPage = filter === "" && Pve.selectedKey !== ""
+    if (inPage !== (pending.view !== "list")) { Pve.power.cancel(); return }
+    if (inPage) {
+      if (Pve.selectedKey !== pending.key) Pve.power.cancel()
       return
     }
-    var guest = root.actionGuest
+    var guest = guestChosen()
     if (!guest || Cluster.guestKey(guest) !== pending.key) Pve.power.cancel()
   }
 
@@ -977,6 +996,7 @@ Panel {
         Keys.onReleased: function(event) { if (event.key === Qt.Key_S && !event.isAutoRepeat) sHeld = false }
 
         onMoveRequested: function(dx, dy) {
+          Pve.power.cancel()
           // A readout has no cursor to move, but left is still how you get out
           // of one — it is the drill-down axis rather than cursor movement, and
           // swallowing the whole signal took `h`'s arrow twin with it.
@@ -1000,6 +1020,15 @@ Panel {
         }
         onTabRequested: function(direction) { root.switchPanel(direction) }
         onTextKey: function(t) {
+          // Only what is on screen can be answered, and any key that is not an
+          // answer closes the question and does nothing else: words meant for
+          // another window must not add up to a yes.
+          root.dropStalePowerQuestion()
+          if (Pve.power.question && t !== "y" && t !== "n" && !(t === "s" && (root.sAnswers || keyCatcher.sHeld))) {
+            Pve.power.cancel()
+            if (t === "s") keyCatcher.sHeld = true
+            return
+          }
           if (Pve.power.question && t === "y") { Pve.power.confirm(); return }
           if (Pve.power.question && t === "n") { Pve.power.cancel(); return }
           if (t === "s") {

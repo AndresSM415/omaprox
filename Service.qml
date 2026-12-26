@@ -596,6 +596,7 @@ Item {
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
         if (!current(session)) return
+        if (key !== root.selectedKey) { Qt.callLater(root.refreshSelectedStatus); return }
         if (exitCode !== 0) {
           root.lastError = "node status: " + root.curlFailure(exitCode, errorText)
           return
@@ -626,6 +627,8 @@ Item {
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
         if (!current(session)) return
+        // Another page was opened meanwhile, and found this slot busy.
+        if (key !== root.selectedKey) { Qt.callLater(root.refreshSelectedStatus); return }
         if (exitCode !== 0) {
           root.lastError = "status: " + root.curlFailure(exitCode, errorText)
           return

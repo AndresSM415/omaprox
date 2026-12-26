@@ -136,6 +136,21 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   showing, `currentRow` still named a row, so `s` right after opening started
   the first guest and `F` reset it. Everything that acts goes through
   `Panel.cursorRow` and `actionGuest`; `currentRow` is only a place in the list.
+- **A change handler does not read a binding on the same change** (0.4.0).
+  `onCursorIndexChanged` ran before `actionGuest` had moved on, so the check
+  that drops a question about another guest compared it with the old one and
+  kept it. The question was off the screen, and Enter on the next guest answered
+  it. Handlers call `rowAtCursor()` and `guestChosen()`, and a key looks again
+  (`dropStalePowerQuestion`) before it answers anything. Found by pressing keys
+  at random while the cluster changed; four readings of the code had missed it.
+- **Only an answer answers** (0.4.0). With the mouse on a guest, typing "same
+  day" shut it down: `s` asked and `y` said yes. A key that is no answer closes
+  the question and is used up by that.
+- **A page ignores clicks on its power buttons for 0.4 s** (0.4.0). The second
+  half of a double click on a row used to land on Start.
+- **Ranges in a shell script follow the language** (0.4.0). `[A-Za-z0-9]` in
+  `[[ =~ ]]` matches `é` and `²` under en_US, so the address rule there was not
+  the panel's. The rule runs under `LC_ALL=C`.
 - **A guest is its type and vmid, not where it is** (0.4.0). The key used to
   carry the node, so a guest that migrated while its page was open turned the
   page into the overview, and `s` acted on the first guest there. A page whose

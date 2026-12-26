@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root } from "./load.mjs";
+import { validAddress } from "../../core/address.mjs";
 
 const OSC52 = "evil\u001b]52;c;Y3VybCBldmlsLmV4YW1wbGUgfCBzaA==\u0007name";
 
@@ -316,4 +317,15 @@ test("omaprox-rdp: Ctrl-C while connecting ends the connection and leaves nothin
   assert.equal(alive(), false, "FreeRDP is gone");
   assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("omaprox-rdp.")), []);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("the scripts and the panel agree on what an address is, in any language", () => {
+  const strings = ["pve.lan", "a_b-c.d", "10.0.0.5:22", "[fd00::1]:3390", "fd00::1", "-a", "a-", "a b", "a/b", "a@b", "$x", "::1]", "a:123456",
+    "\u00e9.lan", "1.2.3.4\u00b2", "\uff41bc", "\u0663", "stra\u00dfe", "\ufb01.lan", "a\u200b", ""];
+  const langs = ["C.UTF-8"].concat(spawnSync("locale", ["-a"], { encoding: "utf8" }).stdout.split("\n").filter((l) => /^[a-z]{2}_.*utf-?8$/i.test(l)).slice(0, 3));
+  for (const file of ["omaprox-ssh", "omaprox-rdp"]) for (const lang of langs) {
+    const out = spawnSync("bash", ["-c", `eval "$(grep -E '^ADDR_[A-Z0-9_]+=' "$1")"; eval "$(sed -n '/^valid_address() {/,/^}/p' "$1")"; shift; for s; do valid_address "$s" && printf 1 || printf 0; done`,
+      "_", root + "bin/" + file, ...strings], { env: Object.assign({}, process.env, { LC_ALL: lang }), encoding: "utf8" }).stdout;
+    assert.equal(out, strings.map((s) => (validAddress(s) ? 1 : 0)).join(""), file + " under " + lang);
+  }
 });

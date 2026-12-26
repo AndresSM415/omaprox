@@ -58,7 +58,8 @@ Item {
           fontFamily: power.panel.fontFamily
           fontSize: Style.font.bodySmall
           iconSize: Style.font.bodySmall
-          onClicked: modelData.id === "wake" ? Pve.wake.turnOn() : power.isNode ? Pve.power.requestNode(modelData.id)
+          onClicked: if (Date.now() - power.panel.pageAt < power.panel.settleMs) return
+            else modelData.id === "wake" ? Pve.wake.turnOn() : power.isNode ? Pve.power.requestNode(modelData.id)
             : Pve.power.request(power.guest, modelData.id, "guest")
         }
       }
