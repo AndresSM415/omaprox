@@ -333,6 +333,18 @@ Panel {
     controller.hide()
   }
 
+  // One dashboard at a time. Omaprox runs once per bar, so once per monitor,
+  // and opening it on another one closes it here, pinned or not: the pin holds
+  // it against other windows, not against itself. All bars share one record of
+  // the open popout, and the shell shows a plugin the real object only when it
+  // is the plugin's own; anyone else's panel is an anonymous marker with no
+  // moduleName, so opening one of those leaves a pinned panel alone.
+  readonly property var openPopout: bar ? bar.activePopout : null
+  onOpenPopoutChanged: {
+    if (opened && openPopout && openPopout !== root && openPopout.moduleName === moduleName)
+      forceClose()
+  }
+
   function toggle() {
     if (opened) forceClose()
     else open()
