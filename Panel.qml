@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -71,23 +72,19 @@ Panel {
   // it the pin is not offered on a second monitor, since a pin that half works
   // reads as the desktop being broken.
   //
-  // A yielding panel gets no keyboard at all, so on several monitors a pinned
-  // panel is driven with the mouse. On one monitor it does not yield, and
-  // clicking the card still gives it the keys.
+  // Yielding also gives up the keyboard, since it is meant for a panel waiting
+  // on a password prompt. The KeyboardPanel below sets its own focus mode so a
+  // pinned panel keeps the keys on any number of monitors.
   readonly property bool severalMonitors: Quickshell.screens.length > 1
   readonly property bool panelCanYield: panel.yielding !== undefined
   readonly property bool pinAvailable: !severalMonitors || panelCanYield
-  readonly property bool pinnedWithoutKeys: pinned && severalMonitors && panelCanYield
 
   Binding {
     target: panel
     property: "yielding"
-    value: root.pinnedWithoutKeys
+    value: root.pinned && root.severalMonitors
     when: root.panelCanYield
   }
-
-  // The filter line is fed by keys, so it cannot outlive them.
-  onPinnedWithoutKeysChanged: if (pinnedWithoutKeys && filtering) leaveSearch()
 
   // Last drawn level per meter key. Node rows render their meters through a
   // Repeater over `row.meters`, and that array is rebuilt on every poll, so
@@ -735,6 +732,11 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
+    // KeyboardPanel's own rule, plus: pinned is OnDemand, yielding or not, so
+    // the keyboard goes to whatever was clicked last, this card included.
+    // Never Exclusive while pinned, which would take it from a window in use.
+    WlrLayershell.keyboardFocus: !root.opened ? WlrKeyboardFocus.None
+      : (root.pinned || panel.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
     contentWidth: panel.fittedContentWidth(Style.space(420))
     // Sized to content, capped. A fixed tall card left a four-row guest view
     // three-quarters empty. `list.contentHeight` is the sum of the delegate
@@ -866,8 +868,7 @@ Panel {
             iconText: Model.glyphFor("pin")
             tooltipText: root.pinned
               ? "Unpin — outside clicks will dismiss"
-              : (root.severalMonitors ? "Pin — keep the panel open, mouse only"
-                : "Pin — keep the panel open")
+              : "Pin — keep the panel open"
             foreground: root.pinned ? root.foreground : root.dim
             hoverColor: root.foreground
             fontFamily: root.fontFamily
@@ -947,8 +948,6 @@ Panel {
         // line with its meaning on the next ("p" / "pin").
         text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
         readonly property string hints: {
-          // No key reaches a panel that yields, so none is promised.
-          if (root.pinnedWithoutKeys) return "pinned, mouse only   unpin to use the keys"
           if (!pve.configured) return "r retry   esc close"
           if (pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
           // "web" rather than "web ui": with a page pinned to the guest this

@@ -16,8 +16,7 @@ other apps normally (especially typing).
 - **Done.** Pinned, the panel stays up; clicking another window focuses it and
   gives it the keyboard; clicking back on the card returns the keyboard to the
   panel and `j`/`k` work again.
-- **Several monitors: done on Omarchy 4.6 and later**, with the mouse only
-  while pinned. See "Other monitors" below. On an older shell the pin is still
+- **Several monitors: done on Omarchy 4.6 and later.** See "Other monitors" below. On an older shell the pin is still
   offered on a single output only, and drops itself when a second one arrives:
   shipping it half-working reads as a broken desktop, not a limited feature.
 
@@ -106,11 +105,11 @@ narrows to the card, which is what a pinned panel needs. `Panel.qml` sets it
 through a `Binding` while pinned on several monitors, and only when the running
 shell has it: naming a property an older shell lacks fails the whole widget.
 
-The cost is the keyboard. A yielding panel's `keyboardFocus` is `None`, so it
-gets no keys until it is unpinned. That is why it yields on several monitors
-only, and why the key legend changes while it does. omacom/omarchy#23862
-proposes an opt-in for keys while yielding, which would lift this. Our own
-omacom/omarchy#7808 (`dismissable`) predates `yielding` and overlaps it.
+A yielding panel also drops to `keyboardFocus: None`. That is KeyboardPanel's
+own binding, and an instance can replace it just as it replaces `mask`, so
+`Panel.qml` sets `WlrLayershell.keyboardFocus` itself: the shell's rule when not
+pinned, `OnDemand` when pinned. omacom/omarchy#23862 proposes the same as a
+property, and would make the override unnecessary. Our own omacom/omarchy#7808 (`dismissable`) predates `yielding` and overlaps it.
 
 Rejected workarounds, so they are not retried:
 

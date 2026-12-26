@@ -130,10 +130,8 @@ While pinned, everything outside the card goes back to being other windows':
 click one and it focuses and takes the keyboard as usual, with the dashboard
 still on screen beside it. Click the card again to drive it with `j`/`k`.
 
-**On several monitors** the pin needs Omarchy 4.6 or later, and a pinned panel
-is driven with the mouse only: every other window, on every monitor, takes
-clicks and keys as usual, and the panel's own keys come back when you unpin.
-The key legend says so while it applies. Opening Omaprox from another monitor's
+**On several monitors** the pin needs Omarchy 4.6 or later, and works the same:
+the keyboard follows your last click, on any of them. Opening Omaprox from another monitor's
 bar closes the pinned one, so there is only ever one dashboard; opening any
 other panel leaves it where it is. On an older Omarchy the pin is offered
 on a single monitor only, because the shell would swallow every click on the
