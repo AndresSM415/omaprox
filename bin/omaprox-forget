@@ -24,6 +24,8 @@
 # something this plugin reaches for on your behalf.
 
 set -uo pipefail
+# So that [A-Za-z0-9] means those and not é or ² too, as the panel has it.
+export LC_ALL=C
 
 VMID=${1:-}
 ADDRESS=${2:-}
