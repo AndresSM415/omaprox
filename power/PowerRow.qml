@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../Model.js" as Model
+import "power.mjs" as Power
 import ".."
 
 // The POWER section of a guest's or node's view: a button for each action it
@@ -84,7 +84,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           width: parent.width
-          text: power.confirm ? Model.powerWords(power.confirm.action).label + " " + power.confirm.name + "?" : ""
+          text: power.confirm ? Power.powerWords(power.confirm.action).label + " " + power.confirm.name + "?" : ""
           color: Commons.Color.accent
           font.family: power.panel.fontFamily
           font.pixelSize: Style.font.body
@@ -105,7 +105,7 @@ Item {
           spacing: Style.space(8)
 
           Button {
-            text: (power.confirm ? Model.powerWords(power.confirm.action).label : "")
+            text: (power.confirm ? Power.powerWords(power.confirm.action).label : "")
               + (power.isNode ? "  y" : "  ⏎")
             active: true
             bordered: true

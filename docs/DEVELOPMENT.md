@@ -7,12 +7,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
 
 - **The API certificate is always verified** (0.3.4). No setting turns it off;
   a stock Proxmox is verified against `pve-root-ca.pem` beside the token file.
-- **Only HTTPS, and no user curl config** (0.3.5). `Api.hostError` refuses an
+- **Only HTTPS, and no user curl config** (0.3.5). `Address.hostError` refuses an
   `http://` host or anything that is not plainly a host, `proto = "=https"`
   backs it up inside curl, and `curl -q` skips `~/.curlrc`, where a line like
   `insecure` would undo the certificate check.
-- **curl config values are quoted** (0.3.4, `Api.curlQuote`).
-- **Every console address is validated** (0.3.5). `Api.validAddress` in the
+- **curl config values are quoted** (0.3.4, `Transport.curlQuote`).
+- **Every console address is validated** (0.3.5). `Address.validAddress` in the
   panel and `valid_address` in each helper: a hostname or IP literal with an
   optional port. The agent's interface list comes from inside the guest, and a
   line break in an address used to become an extra FreeRDP argument.
@@ -60,10 +60,10 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   store), and the CA is never read, only checked to be a non-empty file.
 - **Console values never become shell code** (review of 0.3.5). Defaults run
   as argv through `"$@"`. Templates quote each value for where it sits —
-  bare, in double quotes, in single quotes (`Api.renderCommand`) — so every
+  bare, in double quotes, in single quotes (`Console.renderCommand`) — so every
   template that worked before still does; 0.3.5 quoted bare-style everywhere,
   which broke inside the template's own quotes. The cluster's values must be
-  plain ids, names and addresses first (`Api.consoleValueError`), for every
+  plain ids, names and addresses first (`Console.consoleValueError`), for every
   launch, which also covers an ssh remote command re-read by the remote shell.
 - **`uwsm-app` is not argv-transparent** (measured): it starts the terminal
   through systemd, which substitutes `${VAR}` anywhere in an argument, turns
@@ -71,12 +71,12 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   carry none of these; Omaprox's own constant scripts use only `$?`, `$__rc`
   and `"$@"`, which pass through.
 - **Cluster strings lose control characters where they enter**
-  (`Model.cleanText`), and the helpers strip them again before printing a
+  (`Format.cleanText`), and the helpers strip them again before printing a
   name: a terminal acts on them, and Ghostty's default `clipboard-write =
   allow` lets OSC 52 replace the clipboard. Bidi controls go too.
-- **One response lists at most 2000 guests and 200 nodes** (`Model.MAX_GUESTS`,
+- **One response lists at most 2000 guests and 200 nodes** (`Cluster.MAX_GUESTS`,
   `MAX_NODES`); the overview says how many were left out. The caps apply while
-  the response is read (`Model.lowest`): no more than twice the cap is ever
+  the response is read (`Cluster.lowest`): no more than twice the cap is ever
   held, and a record that cannot make the cut is never built. Building and
   sorting everything first, then cutting, is the finding the marketplace gave
   another Proxmox plugin.
@@ -88,25 +88,25 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   (`filterPaste`). Don't put a `TextField` back.
 - **Power actions are the only writes, and stay narrow** (0.4.0). They are
   offered only where `GET /access/permissions` shows `VM.PowerMgmt`
-  (`Api.hasPrivilege`), POSTed only to the five endpoints in
-  `Api.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
+  (`Permissions.hasPrivilege`), POSTed only to the five endpoints in
+  `Power.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
   and never reachable over IPC. Proxmox enforces the permission on every
   request regardless.
 - **The exact guest is asked about before anything is sent** (0.4.0, from #11).
   The full permission list leaves out paths where the token has nothing, so a
   guest closed off with NoAccess under a grant on `/vms` looks like one that
   inherits it. `?path=/vms/<vmid>` has Proxmox work it out
-  (`Api.holdsAt`). The list decides which rows show buttons; only the
+  (`Permissions.holdsAt`). The list decides which rows show buttons; only the
   exact answer lets an action go.
 - **A node's power is kept apart from the guests'** (0.4.0). It takes
   `Sys.PowerMgmt`, is offered only in the node's own view and only on
   Proxmox's exact answer, and `POST /nodes/<node>/status` gets one of two fixed
-  bodies (`Api.NODE_COMMANDS`). Proxmox answers with nothing to follow and
-  acts two seconds later, so `Model.nodeGoing` goes by the uptime.
+  bodies (`Power.NODE_COMMANDS`). Proxmox answers with nothing to follow and
+  acts two seconds later, so `Power.nodeGoing` goes by the uptime.
 - **Waking a host is the one thing sent anywhere but to Proxmox** (0.4.0).
   `bin/omaprox-wake` broadcasts on the interface that reaches the host
   directly, and refuses when a router, VPN or Tailscale is in between. The MAC
-  comes from the node's own field and is checked by `Api.wakeAddress` and again
+  comes from the node's own field and is checked by `Wake.wakeAddress` and again
   by the helper; the field's broadcast address is ignored, so the server never
   picks where this computer sends.
 - **Omarchy 4.6 is the oldest supported** (0.4.0). A manifest has no field for
@@ -136,8 +136,8 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   its task polling and the permissions fetch each drop an answer from an older
   session, and a running action stops being watched (measured in a VM: no
   task request went out under either token once the change was noticed). The
-  task id must be a UPID for the node the action went to (`Api.validUpid`),
-  and a power URL's node must be a plain name (`Api.PLAIN_NAME`).
+  task id must be a UPID for the node the action went to (`Power.validUpid`),
+  and a power URL's node must be a plain name (`Address.PLAIN_NAME`).
 - **The token file's mode is checked** (0.3.5) and a group/other-readable file
   gets a warning with the `chmod 600` command.
 

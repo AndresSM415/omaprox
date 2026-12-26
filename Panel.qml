@@ -6,8 +6,12 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "Api.js" as Api
-import "Model.js" as Model
+import "core/address.mjs" as Address
+import "core/format.mjs" as Format
+import "cluster/cluster.mjs" as Cluster
+import "power/power.mjs" as Power
+import "console/console.mjs" as Console
+import "views.mjs" as Views
 import "."
 import "cluster"
 import "power"
@@ -133,7 +137,7 @@ Panel {
     state.filter = root.filter
     // Search reaches every guest from anywhere, including from inside one.
     if (root.filter !== "") state.selectedGuest = null
-    return Model.buildRows(state)
+    return Views.buildRows(state)
   }
 
   // Keep one model object alive across polls. A JavaScript array assigned
@@ -207,7 +211,7 @@ Panel {
       kind: "note", key: "setup-host", selectable: false,
       name: !hasHost ? "1.  Set \"host\" for this widget in shell.json, e.g. \"pve01.lan\""
         : Pve.hostError !== "" ? "✗  " + Pve.hostError
-        : "✓  Host: " + Api.normalizeHost(Pve.host)
+        : "✓  Host: " + Address.normalizeHost(Pve.host)
     })
     steps.push({
       kind: "note", key: "setup-token", selectable: false,
@@ -252,7 +256,7 @@ Panel {
   // carries the error is uppercased and cut to one line.
   function tlsRows() {
     var steps = []
-    var host = Api.hostAuthority(Pve.host)
+    var host = Address.hostAuthority(Pve.host)
     if (Pve.caSource === "setting") {
       steps.push({ kind: "note", key: "tls-custom", selectable: false,
         name: Pve.caUnusable
@@ -297,7 +301,7 @@ Panel {
     if (inNode && node) return node.name
     var guest = Pve.selectedGuest
     if (inGuest && guest) return guest.name
-    var label = Api.hostLabel(Pve.host)
+    var label = Address.hostLabel(Pve.host)
     return label !== "" ? label : "Proxmox"
   }
 
@@ -318,7 +322,7 @@ Panel {
     if (Pve.lastError !== "") return Pve.lastError
     if (Pve.credentialWarning !== "") return "token file readable by others  ·  chmod 600"
     if (Pve.guests.length === 0 && Pve.refreshing) return "Reading the cluster"
-    return Model.clusterSummary(Pve.guests)
+    return Cluster.clusterSummary(Pve.guests)
       + (Pve.nodes.length > 1 ? "  ·  " + Pve.nodes.length + " nodes" : "")
   }
 
@@ -494,7 +498,7 @@ Panel {
         || (event.key === Qt.Key_Insert && event.modifiers === Qt.ShiftModifier)) {
       if (!filterPaste.running) filterPaste.running = true
     }
-    else if (plain && event.text.length === 1 && Model.cleanText(event.text) === event.text && event.text >= " ")
+    else if (plain && event.text.length === 1 && Format.cleanText(event.text) === event.text && event.text >= " ")
       setFilter(filter + event.text)
   }
 
@@ -508,7 +512,7 @@ Panel {
     stdout: StdioCollector {
       onStreamFinished: {
         if (!root.filtering) return
-        var line = Model.cleanText(String(text).split(/[\r\n]/)[0]).replace(/\ufffd/g, "")
+        var line = Format.cleanText(String(text).split(/[\r\n]/)[0]).replace(/\ufffd/g, "")
         if (line !== "") root.setFilter(root.filter + line)
       }
     }
@@ -567,7 +571,7 @@ Panel {
       close()
       return
     }
-    if (Pve.host !== "") { Pve.openUrl(Api.normalizeHost(Pve.host)); close() }
+    if (Pve.host !== "") { Pve.openUrl(Address.normalizeHost(Pve.host)); close() }
   }
 
   // s, R and z. Each means one action for the guest under the cursor (or the
@@ -612,7 +616,7 @@ Panel {
       return
     }
     var guest = root.cursorActive ? root.actionGuest : null
-    if (!guest || Model.guestKey(guest) !== pending.key) Pve.cancelPower()
+    if (!guest || Cluster.guestKey(guest) !== pending.key) Pve.cancelPower()
   }
 
   // Checked against the shipped Nerd Font's charset: play, power, rotate, pause.
@@ -646,7 +650,7 @@ Panel {
     var actions = inNode ? Pve.nodeActions() : inGuest ? Pve.powerActionsFor(Pve.selectedGuest, "guest") : []
     var out = ""
     for (var i = 0; i < actions.length; i++)
-      out += "   " + powerKeyFor(actions[i]) + " " + Model.powerWords(actions[i]).label.toLowerCase()
+      out += "   " + powerKeyFor(actions[i]) + " " + Power.powerWords(actions[i]).label.toLowerCase()
     return out
   }
 
@@ -682,8 +686,8 @@ Panel {
     }
     var guest = actionGuest
     if (!guest) return
-    var key = Model.guestKey(guest)
-    var address = Api.resolveAddress(guest, Pve.configs[key] || null,
+    var key = Cluster.guestKey(guest)
+    var address = Console.resolveAddress(guest, Pve.configs[key] || null,
       Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses).address
     Pve.copyToClipboard(address, address === guest.name ? "guest name" : "address")
   }
@@ -754,7 +758,7 @@ Panel {
     function refresh(): string { Pve.refresh(); return "ok" }
     function status(): string {
       if (!Pve.configured) return "not configured"
-      return Api.hostLabel(Pve.host) + " — " + Model.clusterSummary(Pve.guests)
+      return Address.hostLabel(Pve.host) + " — " + Cluster.clusterSummary(Pve.guests)
         + (Pve.alarms > 0 ? ", " + Pve.alarms + " alerts" : "")
     }
     // Everything the panel knows about its own health, for debugging a widget
@@ -766,7 +770,7 @@ Panel {
         credentialError: Pve.credentialError,
         hasToken: Pve.token !== "",
         host: Pve.host,
-        resolvedHost: Api.normalizeHost(Pve.host),
+        resolvedHost: Address.normalizeHost(Pve.host),
         caCert: Pve.caCert,
         caSource: Pve.caSource,
         tlsUntrusted: Pve.tlsUntrusted,
@@ -823,7 +827,7 @@ Panel {
     // inside iconComponent it would shrink the icon, which is fitted to it.
     labelText: countText
     tooltipText: Pve.configured
-      ? "Proxmox — " + Api.hostLabel(Pve.host) + "  ·  " + Model.clusterSummary(Pve.guests)
+      ? "Proxmox — " + Address.hostLabel(Pve.host) + "  ·  " + Cluster.clusterSummary(Pve.guests)
       : "Proxmox — not configured"
     iconComponent: Component {
       ProxmoxIcon {
@@ -837,7 +841,7 @@ Panel {
     }
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) Pve.refresh()
-      else if (buttonCode === Qt.MiddleButton) { if (Pve.host !== "") Pve.openUrl(Api.normalizeHost(Pve.host)) }
+      else if (buttonCode === Qt.MiddleButton) { if (Pve.host !== "") Pve.openUrl(Address.normalizeHost(Pve.host)) }
       else root.toggle()
     }
   }
@@ -1008,7 +1012,7 @@ Panel {
               // the tack's ink does not fill its box evenly, so the box lining
               // up is not the same as the glyph looking lined up.
               anchors.topMargin: 2
-              iconText: Model.glyphFor("pin")
+              iconText: Format.glyphFor("pin")
               tooltipText: root.pinned
                 ? "Unpin — outside clicks will dismiss"
                 : "Pin — keep the panel open"
@@ -1094,7 +1098,7 @@ Panel {
             if (!Pve.configured) return "r retry   esc close"
             if (Pve.tlsUntrusted) return "enter copy / open   r retry   esc close"
             if (Pve.powerConfirm)
-              return (Pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Model.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
+              return (Pve.powerConfirm.view === "node" ? "y " : "⏎/y ") + Power.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "   esc cancel"
             // "web" rather than "web ui": with a page pinned to the guest this
             // key stops going to Proxmox, and a legend still promising the
             // Proxmox UI would be describing the behaviour it replaced.

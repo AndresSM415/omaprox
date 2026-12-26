@@ -2,8 +2,18 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "Api.js" as Api
-import "Model.js" as Model
+import "core/address.mjs" as Address
+import "core/transport.mjs" as Transport
+import "core/files.mjs" as Files
+import "cluster/cluster.mjs" as Cluster
+import "cluster/health.mjs" as Health
+import "cluster/node.mjs" as NodePage
+import "guest/config.mjs" as GuestConfig
+import "power/permissions.mjs" as Permissions
+import "power/power.mjs" as Power
+import "wake/wake.mjs" as Wake
+import "console/console.mjs" as Console
+import "console/web.mjs" as Web
 
 // Everything stateful for Omaprox: credentials, the poll, the per-guest detail
 // fetches, the power actions and the console launcher. The panel reads
@@ -49,10 +59,10 @@ Item {
   // Group or others can read the token file. It does not stop anything, so it
   // is a warning with the command that fixes it rather than an error.
   property string credentialWarning: ""
-  // Why the configured host cannot be used (see Api.hostError), or "". A host
+  // Why the configured host cannot be used (see Address.hostError), or "". A host
   // that fails it is treated as no host at all: nothing is sent to it, and the
   // setup steps say what is wrong with it.
-  readonly property string hostError: Api.hostError(host)
+  readonly property string hostError: Address.hostError(host)
   readonly property bool configured: token !== "" && host !== "" && hostError === ""
 
   // A host in the token file wins, so a machine that talks to a different node
@@ -65,7 +75,7 @@ Item {
   // --- cluster -------------------------------------------------------------
   property var guests: []
   property var nodes: []
-  property var configs: ({})          // guest key -> Api.readConfig result
+  property var configs: ({})          // guest key -> GuestConfig.readConfig result
   // Who was alarming as of the last poll. Feeds the hysteresis band; owned
   // here and updated once per poll so rows shaping stays a pure read.
   property var alarmMemo: ({})
@@ -82,7 +92,7 @@ Item {
   readonly property var selectedGuest: {
     if (selectedKey === "") return null
     for (var i = 0; i < guests.length; i++)
-      if (Model.guestKey(guests[i]) === selectedKey) return guests[i]
+      if (Cluster.guestKey(guests[i]) === selectedKey) return guests[i]
     return null
   }
 
@@ -90,13 +100,13 @@ Item {
 
   // --- power ---------------------------------------------------------------
   // What the token may do, as GET /access/permissions answers it (see
-  // Api.hasPrivilege). Asked after the token loads, every five minutes, and
+  // Permissions.hasPrivilege). Asked after the token loads, every five minutes, and
   // after a refusal; null until then, which offers nothing.
   property var powerPerms: null
   property double powerPermsAt: 0
   // Proxmox's own answer for single guests, { allowed, at } by guest key. The
   // newer of this and the list above decides: the list can only guess at a
-  // guest closed off with NoAccess (see Api.hasPrivilege).
+  // guest closed off with NoAccess (see Permissions.hasPrivilege).
   property var powerExact: ({})
   // The guests the token may power, by guest key. Empty for a read-only
   // token, which is what keeps the panel exactly as it was for one.
@@ -104,10 +114,10 @@ Item {
     var out = ({})
     if (hostDown) return out
     for (var i = 0; i < guests.length; i++) {
-      var key = Model.guestKey(guests[i])
+      var key = Cluster.guestKey(guests[i])
       var exact = powerExact[key]
       if (exact && exact.at >= powerPermsAt ? exact.allowed
-          : Api.hasPrivilege(powerPerms, guests[i].vmid, guests[i].pool || "", "VM.PowerMgmt"))
+          : Permissions.hasPrivilege(powerPerms, guests[i].vmid, guests[i].pool || "", "VM.PowerMgmt"))
         out[key] = true
     }
     return out
@@ -118,9 +128,9 @@ Item {
   // on every refresh while the node is open.
   readonly property bool powerNode: !!(!hostDown && selectedNode && powerExact[selectedKey] && powerExact[selectedKey].allowed)
   // The last action sent to a node, { key, action, uptime, at }, or null, and
-  // whether the open node is still going down from it (see Model.nodeGoing).
+  // whether the open node is still going down from it (see Power.nodeGoing).
   property var nodeSent: null
-  readonly property string nodeGoing: Model.nodeGoing(nodeSent, selectedNode, Date.now())
+  readonly property string nodeGoing: Power.nodeGoing(nodeSent, selectedNode, Date.now())
   // An action waiting for a yes: { key, action, name, view, ask, since }, or
   // null.
   property var powerConfirm: null
@@ -138,7 +148,7 @@ Item {
   readonly property bool hostDown: missedPolls >= 2
   // What it takes to turn hosts on, by host, as bin/omaprox-wake keeps it.
   property var wakeStore: ({})
-  readonly property var wakeEntry: wakeStore[Api.hostName(host)] || null
+  readonly property var wakeEntry: wakeStore[Address.hostName(host)] || null
   property double wakeCheckedAt: 0
   // When the running attempt began, 0 for none, and why the last one ended.
   property double wakeStartedAt: 0
@@ -180,7 +190,7 @@ Item {
   readonly property string selectedAddress: {
     var guest = selectedGuest
     if (!guest) return ""
-    return Api.resolveAddress(guest, selectedConfig, agentAddresses[selectedKey] || "",
+    return Console.resolveAddress(guest, selectedConfig, agentAddresses[selectedKey] || "",
       addressOverrides, resolvedAddresses).address
   }
 
@@ -189,7 +199,7 @@ Item {
   property bool statusRefreshing: false
   property double lastRefreshMs: 0
   property string lastError: ""
-  // Guests and nodes past the per-response cap (Model.MAX_GUESTS, MAX_NODES).
+  // Guests and nodes past the per-response cap (Cluster.MAX_GUESTS, MAX_NODES).
   property int guestsLeftOut: 0
   property int nodesLeftOut: 0
   // The last request failed because the server's certificate did not verify
@@ -227,8 +237,8 @@ Item {
       busySlow = false
     }
   }
-  readonly property int alarms: Model.alarmCount(modelState())
-  readonly property int running: Model.runningCount(guests)
+  readonly property int alarms: Health.alarmCount(modelState())
+  readonly property int running: Cluster.runningCount(guests)
   readonly property bool warning: alarms > 0 || lastError !== ""
 
   // --- settings ------------------------------------------------------------
@@ -239,12 +249,12 @@ Item {
   readonly property real memWarn: intSetting("memWarnPercent", 90, 50, 100) / 100
   // Hysteresis: an alarming guest clears only this far below the warn line,
   // so one hovering at it cannot flip the alert section every poll.
-  readonly property real memClear: Math.max(0, memWarn - Model.ALARM_CLEAR_BAND)
+  readonly property real memClear: Math.max(0, memWarn - Health.ALARM_CLEAR_BAND)
   readonly property bool showRunningCount: boolSetting("showRunningCount", true)
   readonly property bool showTemplates: boolSetting("showTemplates", false)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
-  // The certificate is always verified (see Api.curlConfig). A stock Proxmox
+  // The certificate is always verified (see Transport.curlConfig). A stock Proxmox
   // signs it with the cluster's own CA, so the usual fix is to copy that CA
   // next to the token file once; it is picked up from there without a setting.
   // An explicit caCert overrides that, and with neither, curl uses the
@@ -319,7 +329,7 @@ Item {
     return text === "on" || text === "true" || text === "yes" || text === "1"
   }
 
-  // Snapshot handed to Model.buildRows. A function rather than a property so
+  // Snapshot handed to Views.buildRows. A function rather than a property so
   // the panel controls when the list is rebuilt.
   function modelState() {
     return {
@@ -354,7 +364,7 @@ Item {
   // The token file, the cluster CA and the two stores are polled, not watched.
   // One stat every three seconds says whether each is there, what kind of file
   // it is and whether it changed, without opening any of them. Only a changed
-  // token file or store is read, and then by a capped read (Api.boundedRead),
+  // token file or store is read, and then by a capped read (Files.boundedRead),
   // never whole. The CA is not read at all: curl reads it, so knowing it is
   // there is all this needs. Polling also does away with the watcher's blind
   // spots: a file whose directory did not exist yet, and an editor that saves
@@ -371,12 +381,12 @@ Item {
 
   Process {
     id: fileStat
-    command: Api.statCommand([root.credentialsPath, root.defaultCaPath,
+    command: Files.statCommand([root.credentialsPath, root.defaultCaPath,
       root.addressStorePath, root.webPageStorePath, root.wakeStorePath])
     stdout: StdioCollector { id: fileStatOut; waitForEnd: true }
     // stat exits 1 when a file is missing, which is a normal state here; what
     // it printed for the others is still right.
-    onExited: root.applyFileStat(Api.parseFileStat(fileStatOut.text))
+    onExited: root.applyFileStat(Files.parseFileStat(fileStatOut.text))
   }
 
   function applyFileStat(stats) {
@@ -396,9 +406,9 @@ Item {
     if (seen[credentialsPath] !== fileSignatures[credentialsPath]) {
       if (!token) noCredentials("no token file at " + credentialsPath)
       else if (!token.regular) noCredentials(credentialsPath + " is not a regular file")
-      else if (token.size > Api.MAX_TOKEN_BYTES) noCredentials(credentialsPath
-        + " is larger than " + Api.MAX_TOKEN_BYTES + " bytes, so it is not read")
-      else if (!readFile(tokenRead, credentialsPath, Api.MAX_TOKEN_BYTES))
+      else if (token.size > Files.MAX_TOKEN_BYTES) noCredentials(credentialsPath
+        + " is larger than " + Files.MAX_TOKEN_BYTES + " bytes, so it is not read")
+      else if (!readFile(tokenRead, credentialsPath, Files.MAX_TOKEN_BYTES))
         seen[credentialsPath] = fileSignatures[credentialsPath]
     }
 
@@ -439,11 +449,11 @@ Item {
   // is treated the same way rather than read. Returns false only when a read
   // was needed and could not start yet.
   function readStore(st, reader, path, property) {
-    if (!st || !st.regular || st.size > Api.MAX_STORE_BYTES) {
+    if (!st || !st.regular || st.size > Files.MAX_STORE_BYTES) {
       root[property] = ({})
       return true
     }
-    return readFile(reader, path, Api.MAX_STORE_BYTES)
+    return readFile(reader, path, Files.MAX_STORE_BYTES)
   }
 
   // A read still running is left to finish, and the caller keeps the old
@@ -451,7 +461,7 @@ Item {
   function readFile(reader, path, max) {
     if (reader.running) return false
     reader.max = max
-    reader.command = Api.boundedRead(path, max)
+    reader.command = Files.boundedRead(path, max)
     reader.running = true
     return true
   }
@@ -464,7 +474,7 @@ Item {
       var text = String(tokenReadOut.text || "")
       if (exitCode !== 0) root.noCredentials("cannot read " + root.credentialsPath)
       // Grew between the check and the read.
-      else if (Api.utf8Length(text) > max) root.noCredentials(root.credentialsPath
+      else if (Files.utf8Length(text) > max) root.noCredentials(root.credentialsPath
         + " is larger than " + max + " bytes, so it is not read")
       else root.applyCredentials(text)
     }
@@ -476,8 +486,8 @@ Item {
     stdout: StdioCollector { id: addressReadOut; waitForEnd: true }
     onExited: function(exitCode) {
       var text = String(addressReadOut.text || "")
-      root.resolvedAddresses = exitCode === 0 && Api.utf8Length(text) <= max
-        ? Api.parseAddressStore(text) : ({})
+      root.resolvedAddresses = exitCode === 0 && Files.utf8Length(text) <= max
+        ? Console.parseAddressStore(text) : ({})
     }
   }
 
@@ -487,13 +497,13 @@ Item {
     stdout: StdioCollector { id: webPageReadOut; waitForEnd: true }
     onExited: function(exitCode) {
       var text = String(webPageReadOut.text || "")
-      root.webPages = exitCode === 0 && Api.utf8Length(text) <= max
-        ? Api.parseAddressStore(text) : ({})
+      root.webPages = exitCode === 0 && Files.utf8Length(text) <= max
+        ? Console.parseAddressStore(text) : ({})
     }
   }
 
   function applyCredentials(text) {
-    var parsed = Api.parseCredentials(text)
+    var parsed = Files.parseCredentials(text)
     var changed = parsed.token !== root.token
     root.credentialsLoaded = true
     root.token = parsed.token
@@ -528,8 +538,8 @@ Item {
       // goes to a host that is not plainly an HTTPS host.
       if (root.hostError !== "") return false
       req.handler = onDone
-      req.configText = Api.curlConfig(root.token, url, { caCert: root.caCert, method: method || "GET", body: body || "" })
-      req.command = Api.curlGet()
+      req.configText = Transport.curlConfig(root.token, url, { caCert: root.caCert, method: method || "GET", body: body || "" })
+      req.command = Transport.curlGet()
       req.stdinEnabled = true
       req.running = true
       return true
@@ -566,8 +576,8 @@ Item {
     stdout: StdioCollector { id: wakeReadOut; waitForEnd: true }
     onExited: function(exitCode) {
       var text = String(wakeReadOut.text || "")
-      root.wakeStore = exitCode === 0 && Api.utf8Length(text) <= max
-        ? Api.parseWakeStore(text) : ({})
+      root.wakeStore = exitCode === 0 && Files.utf8Length(text) <= max
+        ? Wake.parseWakeStore(text) : ({})
     }
   }
 
@@ -593,7 +603,7 @@ Item {
         if (onFail) onFail()
         return
       }
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       if (!response.ok) {
         root.lastError = label + ": " + response.error
         // A rejected token means the guests and nodes on screen belong to
@@ -619,10 +629,10 @@ Item {
   function curlFailure(exitCode, errorText) {
     if (exitCode === 2 && root.caCert !== "") return "cannot use the CA file " + root.caCert
     switch (exitCode) {
-    case 6: return "cannot resolve " + Api.normalizeHost(root.host)
-    case 7: return "cannot connect to " + Api.normalizeHost(root.host)
-    case 28: return "timed out talking to " + Api.normalizeHost(root.host)
-    case 35: return "TLS handshake failed with " + Api.normalizeHost(root.host)
+    case 6: return "cannot resolve " + Address.normalizeHost(root.host)
+    case 7: return "cannot connect to " + Address.normalizeHost(root.host)
+    case 28: return "timed out talking to " + Address.normalizeHost(root.host)
+    case 35: return "TLS handshake failed with " + Address.normalizeHost(root.host)
     case 60: return "certificate not trusted"
     case 77: return "cannot use the CA file " + root.caCert
     }
@@ -639,12 +649,12 @@ Item {
     if (!credentialsLoaded || token === "" || host === "" || hostError !== "") return
     if (permReq.running) return
     var session = powerSession
-    permReq.send(Api.permissionsUrl(host), function(exitCode, text) {
+    permReq.send(Permissions.permissionsUrl(host), function(exitCode, text) {
       if (session !== root.powerSession) return
       // A transport failure keeps what was known; the cluster poll is what
       // reports the connection. A refusal means nothing is offered.
       if (exitCode !== 0) return
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       root.powerPermsAt = Date.now()
       root.powerPerms = response.ok && response.data && typeof response.data === "object"
         ? response.data : null
@@ -654,13 +664,13 @@ Item {
   // What a power request is about: where Proxmox keeps its permissions, and
   // the privilege it takes. A guest and the host under it need different ones.
   function guestTarget(guest) {
-    return { key: Model.guestKey(guest), name: guest.name, node: guest.node, isNode: false, uptime: 0,
-             path: Api.guestPath(guest.vmid), priv: "VM.PowerMgmt" }
+    return { key: Cluster.guestKey(guest), name: guest.name, node: guest.node, isNode: false, uptime: 0,
+             path: Permissions.guestPath(guest.vmid), priv: "VM.PowerMgmt" }
   }
 
   function nodeTarget(node) {
     return { key: "node/" + node.name, name: node.name, node: node.name, isNode: true, uptime: node.uptime,
-             path: Api.nodePath(node.name), priv: "Sys.PowerMgmt" }
+             path: Permissions.nodePath(node.name), priv: "Sys.PowerMgmt" }
   }
 
   // Asks about one guest or node and records the answer. `done(allowed,
@@ -668,12 +678,12 @@ Item {
   function askPermission(request, target, done) {
     var session = powerSession
     var key = target.key
-    return request.send(Api.permissionsUrl(host, target.path), function(exitCode, text, errorText) {
+    return request.send(Permissions.permissionsUrl(host, target.path), function(exitCode, text, errorText) {
       if (session !== root.powerSession) return
       if (exitCode !== 0) { done(false, root.curlFailure(exitCode, errorText)); return }
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       if (!response.ok) { done(false, response.error); return }
-      var allowed = Api.holdsAt(response.data, target.path, target.priv)
+      var allowed = Permissions.holdsAt(response.data, target.path, target.priv)
       var next = Object.assign({}, root.powerExact)
       next[key] = { allowed: allowed, at: Date.now() }
       root.powerExact = next
@@ -709,25 +719,25 @@ Item {
   }
 
   function canPower(guest) {
-    return !!(guest && powerGuests[Model.guestKey(guest)])
+    return !!(guest && powerGuests[Cluster.guestKey(guest)])
   }
 
   // Only the detail view knows a VM is paused: its own status call carries
   // qmpstatus, while the cluster-wide record calls a paused VM running.
   function guestPaused(guest) {
-    if (!guest || guestStatus.key !== Model.guestKey(guest) || !guestStatus.data) return false
+    if (!guest || guestStatus.key !== Cluster.guestKey(guest) || !guestStatus.data) return false
     var qmp = String(guestStatus.data.qmpstatus || "")
     return qmp === "paused" || qmp === "suspended"
   }
 
   function powerActionsFor(guest, view) {
-    if (!canPower(guest) || (powerTask && powerTask.key === Model.guestKey(guest))) return []
-    return Model.powerActions(guest, view === "guest" && guestPaused(guest), view)
+    if (!canPower(guest) || (powerTask && powerTask.key === Cluster.guestKey(guest))) return []
+    return Power.powerActions(guest, view === "guest" && guestPaused(guest), view)
   }
 
   function guestByKey(key) {
     for (var i = 0; i < guests.length; i++)
-      if (Model.guestKey(guests[i]) === key) return guests[i]
+      if (Cluster.guestKey(guests[i]) === key) return guests[i]
     return null
   }
 
@@ -737,12 +747,12 @@ Item {
   function requestPower(guest, action, view) {
     if (!guest || powerActionsFor(guest, view).indexOf(action) < 0) return
     if (powerTask) {
-      flashStatus("Wait: " + powerTask.name + " is " + Model.powerWords(powerTask.action).doing)
+      flashStatus("Wait: " + powerTask.name + " is " + Power.powerWords(powerTask.action).doing)
       return
     }
-    if (Model.powerNeedsConfirm(action)) {
-      root.powerConfirm = { key: Model.guestKey(guest), action: action, name: guest.name, view: view,
-                            ask: Model.powerWords(action).ask, since: Date.now() }
+    if (Power.powerNeedsConfirm(action)) {
+      root.powerConfirm = { key: Cluster.guestKey(guest), action: action, name: guest.name, view: view,
+                            ask: Power.powerWords(action).ask, since: Date.now() }
       return
     }
     root.powerConfirm = null
@@ -751,7 +761,7 @@ Item {
 
   function nodeActions() {
     return powerNode && nodeGoing === "" && !(powerTask && powerTask.key === selectedKey)
-      ? Model.nodePowerActions(selectedNode) : []
+      ? Power.nodePowerActions(selectedNode) : []
   }
 
   // The open node's own reboot and shut down. Both always ask.
@@ -759,11 +769,11 @@ Item {
     var node = selectedNode
     if (!node || nodeActions().indexOf(action) < 0) return
     if (powerTask) {
-      flashStatus("Wait: " + powerTask.name + " is " + Model.powerWords(powerTask.action).doing)
+      flashStatus("Wait: " + powerTask.name + " is " + Power.powerWords(powerTask.action).doing)
       return
     }
     root.powerConfirm = { key: selectedKey, action: action, name: node.name, view: "node",
-                          ask: Model.nodeQuestion(action, node, guests), since: Date.now() }
+                          ask: Power.nodeQuestion(action, node, guests), since: Date.now() }
   }
 
   function confirmPower() {
@@ -773,7 +783,7 @@ Item {
     if (pending.view === "node") {
       if (selectedNode && selectedKey === pending.key && nodeActions().indexOf(pending.action) >= 0)
         startPower(nodeTarget(selectedNode), pending.action,
-          Api.nodePowerUrl(host, selectedNode.name, pending.action), Api.nodePowerBody(pending.action))
+          Power.nodePowerUrl(host, selectedNode.name, pending.action), Power.nodePowerBody(pending.action))
       return
     }
     var guest = guestByKey(pending.key)
@@ -788,7 +798,7 @@ Item {
 
   function runPower(guest, action) {
     startPower(guestTarget(guest), action,
-      Api.powerUrl(host, guest.node, guest.type, guest.vmid, action), "")
+      Power.powerUrl(host, guest.node, guest.type, guest.vmid, action), "")
   }
 
   function startPower(target, action, url, body) {
@@ -811,7 +821,7 @@ Item {
     var sent = powerReq.send(url, function(exitCode, text, errorText) {
       if (session !== root.powerSession) return
       if (exitCode !== 0) { root.finishPower(false, root.curlFailure(exitCode, errorText)); return }
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       if (!response.ok) {
         // Refused: what the token may do has changed, or was misread. Ask
         // again rather than keep offering it.
@@ -827,7 +837,7 @@ Item {
       }
       var upid = response.data === undefined || response.data === null ? "" : String(response.data)
       if (upid === "") { root.finishPower(true, ""); return }
-      if (!Api.validUpid(upid, task.node)) {
+      if (!Power.validUpid(upid, task.node)) {
         root.finishPower(false, "Proxmox answered with a task id that is not one, so it is not followed")
         return
       }
@@ -850,10 +860,10 @@ Item {
     }
     if (taskReq.running) return
     var session = powerSession
-    taskReq.send(Api.taskStatusUrl(host, task.node, task.upid), function(exitCode, text) {
+    taskReq.send(Power.taskStatusUrl(host, task.node, task.upid), function(exitCode, text) {
       if (session !== root.powerSession || root.powerTask !== task) return
       if (exitCode !== 0) return
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       if (!response.ok || !response.data || String(response.data.status) !== "stopped") return
       var exit = String(response.data.exitstatus || "")
       root.finishPower(exit === "OK" || exit.indexOf("WARNINGS") === 0, exit)
@@ -873,8 +883,8 @@ Item {
     root.powerTask = null
     if (task) {
       flashStatus(!ok ? task.name + ": " + (message || "failed")
-        : task.isNode ? task.name + " is " + Model.powerWords(task.action).doing
-        : task.name + " " + Model.powerWords(task.action).done)
+        : task.isNode ? task.name + " is " + Power.powerWords(task.action).doing
+        : task.name + " " + Power.powerWords(task.action).done)
     }
     root.refresh()
     if (root.selectedKey !== "") root.refreshSelectedStatus()
@@ -898,7 +908,7 @@ Item {
 
     root.refreshing = true
     var done = handle("cluster", function(data) {
-      var split = Model.splitResources(data, { showTemplates: root.showTemplates })
+      var split = Cluster.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
       root.guestsLeftOut = split.guestsLeftOut
       root.nodesLeftOut = split.nodesLeftOut
@@ -906,7 +916,7 @@ Item {
       // Recompute who is alarming against fresh figures, honouring the clear
       // band for guests flagged last round. Done here rather than during row
       // shaping, so the memo never reads and writes inside one binding pass.
-      root.alarmMemo = Model.updateAlarmMemo(root.modelState())
+      root.alarmMemo = Health.updateAlarmMemo(root.modelState())
       root.refreshing = false
       root.lastRefreshMs = Date.now()
       root.queueConfigs()
@@ -917,7 +927,7 @@ Item {
       // that too.
       if (root.selectedKey !== "") root.refreshSelectedStatus()
     }, function() { root.refreshing = false })
-    clusterReq.send(Api.clusterResourcesUrl(host), function(exitCode, text, errorText) {
+    clusterReq.send(Cluster.clusterResourcesUrl(host), function(exitCode, text, errorText) {
       root.noteAnswer(exitCode)
       done(exitCode, text, errorText)
     })
@@ -941,17 +951,17 @@ Item {
     if (wakeInfoReq.running || token === "" || host === "") return
     var session = powerSession
     root.wakeCheckedAt = Date.now()
-    wakeInfoReq.send(Api.clusterStatusUrl(host), function(exitCode, text) {
+    wakeInfoReq.send(Wake.clusterStatusUrl(host), function(exitCode, text) {
       if (session !== root.powerSession || exitCode !== 0) return
-      var name = Api.answeringNode(Api.parseResponse(text).data)
-      var url = Api.nodeWakeUrl(root.host, name)
+      var name = Wake.answeringNode(Transport.parseResponse(text).data)
+      var url = Wake.nodeWakeUrl(root.host, name)
       if (url === "") return
       Qt.callLater(function() {
         if (session !== root.powerSession) return
         wakeInfoReq.send(url, function(code, answer) {
-          var response = Api.parseResponse(answer)
+          var response = Transport.parseResponse(answer)
           if (session !== root.powerSession || code !== 0 || !response.ok) return
-          root.keepWake(name, Api.wakeAddress(response.data))
+          root.keepWake(name, Wake.wakeAddress(response.data))
         })
       })
     })
@@ -960,8 +970,8 @@ Item {
   function keepWake(name, mac) {
     var known = root.wakeEntry
     if (wakeStoreReq.running || (mac === "" ? !known : known && known.mac === mac && known.name === name)) return
-    wakeStoreReq.command = mac === "" ? [helperPath("omaprox-wake"), "--forget", "--", Api.hostName(host)]
-      : [helperPath("omaprox-wake"), "--remember", "--", Api.hostName(host), mac, name]
+    wakeStoreReq.command = mac === "" ? [helperPath("omaprox-wake"), "--forget", "--", Address.hostName(host)]
+      : [helperPath("omaprox-wake"), "--remember", "--", Address.hostName(host), mac, name]
     wakeStoreReq.running = true
   }
 
@@ -995,7 +1005,7 @@ Item {
         return
       }
       if (wakeSendReq.running) return
-      wakeSendReq.command = [root.helperPath("omaprox-wake"), "--", Api.hostName(root.host), root.wakeEntry.mac]
+      wakeSendReq.command = [root.helperPath("omaprox-wake"), "--", Address.hostName(root.host), root.wakeEntry.mac]
       wakeSendReq.running = true
     }
   }
@@ -1006,7 +1016,7 @@ Item {
       if (exitCode === 0 || root.wakeStartedAt === 0 || !root.wakeEntry) return
       root.stopWaking(exitCode === 4
         ? "This computer is not on " + root.wakeEntry.name + "'s network, so it cannot turn it on"
-        : exitCode === 3 ? "Cannot find " + Api.hostName(root.host) + " on this network"
+        : exitCode === 3 ? "Cannot find " + Address.hostName(root.host) + " on this network"
         : "Could not send the wake-up signal")
     }
   }
@@ -1020,7 +1030,7 @@ Item {
   function queueConfigs() {
     var pending = []
     for (var i = 0; i < guests.length; i++) {
-      var key = Model.guestKey(guests[i])
+      var key = Cluster.guestKey(guests[i])
       if (configs[key] !== undefined) continue
       pending.push(guests[i])
     }
@@ -1034,21 +1044,21 @@ Item {
     var queue = root._configQueue.slice()
     var guest = queue.shift()
     root._configQueue = queue
-    var key = Model.guestKey(guest)
+    var key = Cluster.guestKey(guest)
 
-    configReq.send(Api.guestConfigUrl(host, guest.node, guest.type, guest.vmid),
+    configReq.send(GuestConfig.guestConfigUrl(host, guest.node, guest.type, guest.vmid),
       function(exitCode, text) {
         var parsed = null
         if (exitCode === 0) {
-          var response = Api.parseResponse(text)
-          if (response.ok) parsed = Api.readConfig(guest.type, response.data)
+          var response = Transport.parseResponse(text)
+          if (response.ok) parsed = GuestConfig.readConfig(guest.type, response.data)
         }
         // Cache the miss too. A guest whose config cannot be read — no
         // permission, since deleted — would otherwise be re-requested on every
         // poll forever.
         var next = {}
         for (var existing in root.configs) next[existing] = root.configs[existing]
-        next[key] = parsed || Api.readConfig(guest.type, {})
+        next[key] = parsed || GuestConfig.readConfig(guest.type, {})
         root.configs = next
 
         if (parsed && parsed.agent && root.useAgentAddresses && !parsed.address)
@@ -1063,12 +1073,12 @@ Item {
   // guest's name, which is what it would have used anyway.
   function fetchAgentAddress(guest) {
     if (agentReq.running) return
-    var key = Model.guestKey(guest)
-    agentReq.send(Api.agentInterfacesUrl(host, guest.node, guest.vmid), function(exitCode, text) {
+    var key = Cluster.guestKey(guest)
+    agentReq.send(GuestConfig.agentInterfacesUrl(host, guest.node, guest.vmid), function(exitCode, text) {
       if (exitCode !== 0) return
-      var response = Api.parseResponse(text)
+      var response = Transport.parseResponse(text)
       if (!response.ok) return
-      var address = Api.readAgentAddress(response.data)
+      var address = GuestConfig.readAgentAddress(response.data)
       if (address === "") return
       var next = {}
       for (var existing in root.agentAddresses) next[existing] = root.agentAddresses[existing]
@@ -1109,14 +1119,14 @@ Item {
 
     var key = root.selectedKey
     root.statusRefreshing = true
-    statusReq.send(Api.nodeStatusUrl(host, node.name),
+    statusReq.send(NodePage.nodeStatusUrl(host, node.name),
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
         if (exitCode !== 0) {
           root.lastError = "node status: " + root.curlFailure(exitCode, errorText)
           return
         }
-        var response = Api.parseResponse(text)
+        var response = Transport.parseResponse(text)
         if (!response.ok) {
           // Not fatal: the node view still has everything the cluster call
           // gave it, and simply shows fewer rows.
@@ -1135,16 +1145,16 @@ Item {
     if (statusReq.running) return
     if (token === "" || host === "") return
 
-    var key = Model.guestKey(guest)
+    var key = Cluster.guestKey(guest)
     root.statusRefreshing = true
-    statusReq.send(Api.guestStatusUrl(host, guest.node, guest.type, guest.vmid),
+    statusReq.send(GuestConfig.guestStatusUrl(host, guest.node, guest.type, guest.vmid),
       function(exitCode, text, errorText) {
         root.statusRefreshing = false
         if (exitCode !== 0) {
           root.lastError = "status: " + root.curlFailure(exitCode, errorText)
           return
         }
-        var response = Api.parseResponse(text)
+        var response = Transport.parseResponse(text)
         if (!response.ok) {
           root.lastError = "status: " + response.error
           return
@@ -1180,8 +1190,8 @@ Item {
     // On a cluster the node has to be addressed by its own name; on a single
     // node the API host is the same machine and is known to resolve, which a
     // name like `pve` frequently does not.
-    var target = nodes.length > 1 ? node.name : Api.hostAuthority(host)
-    var problem = Api.consoleValueError({ node: node.name, host: Api.hostAuthority(host) })
+    var target = nodes.length > 1 ? node.name : Address.hostAuthority(host)
+    var problem = Console.consoleValueError({ node: node.name, host: Address.hostAuthority(host) })
     if (problem !== "") { flashStatus(problem); return false }
     runInTerminal('"$@"', [helperPath("omaprox-ssh"), nodeSshUser, target],
       node.name + "  ·  node")
@@ -1196,9 +1206,9 @@ Item {
       return false
     }
 
-    var key = Model.guestKey(guest)
+    var key = Cluster.guestKey(guest)
     var config = configs[key] || null
-    var resolved = Api.resolveAddress(guest, config, agentAddresses[key] || "",
+    var resolved = Console.resolveAddress(guest, config, agentAddresses[key] || "",
       addressOverrides, resolvedAddresses)
     var address = resolved.address
     var values = {
@@ -1207,7 +1217,7 @@ Item {
       // not resolve. Correct for a single node; on a cluster it is whichever
       // node you pointed the plugin at, which is why the default still uses
       // {node}.
-      host: Api.hostAuthority(host),
+      host: Address.hostAuthority(host),
       nodeUser: nodeSshUser, guestUser: guestSshUser, rdpUser: rdpUser
     }
 
@@ -1219,21 +1229,21 @@ Item {
     // template or not: the terminal is started through uwsm-app, which hands
     // its arguments to systemd, and systemd substitutes ${VAR} and $$ in them
     // whatever their shell quoting. A plain name, id or address has neither.
-    var problem = Api.consoleValueError(values)
+    var problem = Console.consoleValueError(values)
     if (problem !== "") { flashStatus(problem); return false }
 
     if (guest.type === "lxc") {
       var lxcTemplate = String(setting("lxcConsoleCommand", "") || "").trim()
       var lxcCommand
       if (lxcTemplate !== "") {
-        lxcCommand = { script: Api.renderCommand(lxcTemplate, values).script, args: [] }
+        lxcCommand = { script: Console.renderCommand(lxcTemplate, values).script, args: [] }
       } else {
         // `pct enter` has to run on the node the container is on, so a cluster
         // must address the node by name and needs those names to resolve. A
         // single-node setup has no such constraint and the API host is known to
         // be reachable — which matters because a node name like `pve` usually
         // resolves to nothing at all.
-        var lxcHost = nodes.length > 1 ? guest.node : Api.hostAuthority(host)
+        var lxcHost = nodes.length > 1 ? guest.node : Address.hostAuthority(host)
         // --vmid/--guess carry the container's own identity even though the
         // connection targets its node: the helper needs them to ask for, and
         // file, a web page against the container rather than against the node
@@ -1281,14 +1291,14 @@ Item {
       // A hand-written rdpCommand runs in a terminal, because whatever it does
       // about credentials it will need somewhere to ask — that was the bug that
       // made a detached xfreerdp look like a button that did nothing.
-      runInTerminal(Api.renderCommand(rdpTemplate, values).script, [], title)
+      runInTerminal(Console.renderCommand(rdpTemplate, values).script, [], title)
       flashStatus("RDP: " + address)
       return true
     }
 
     var vmTemplate = String(setting("vmConsoleCommand", "") || "").trim()
     var vmCommand = vmTemplate !== ""
-      ? { script: Api.renderCommand(vmTemplate, values).script, args: [] }
+      ? { script: Console.renderCommand(vmTemplate, values).script, args: [] }
       // This one runs in a terminal already (unlike the RDP path above), so
       // there is no no-tty relaunch to arrange — an unresolved address is
       // simply asked for inline, the same terminal the console itself opens
@@ -1311,9 +1321,9 @@ Item {
   function forgetCredentials(guest) {
     if (!guest) return
     if (forgetReq.running) return
-    var key = Model.guestKey(guest)
+    var key = Cluster.guestKey(guest)
     var config = configs[key] || null
-    var resolved = Api.resolveAddress(guest, config, agentAddresses[key] || "",
+    var resolved = Console.resolveAddress(guest, config, agentAddresses[key] || "",
       addressOverrides, resolvedAddresses)
     // The address is handed over only for a VM, and only when something
     // actually resolved one. It is the key the keyring entry is filed under: a
@@ -1355,7 +1365,7 @@ Item {
   // flashing past.
   //
   // `script` is either the constant '"$@"', which runs `args` as an argv
-  // without parsing any of it, or a rendered template (Api.renderCommand),
+  // without parsing any of it, or a rendered template (Console.renderCommand),
   // whose values are quoted for where they sit and checked to be plain names
   // first. "omaprox" is $0.
   function runInTerminal(script, args, title) {
@@ -1382,12 +1392,12 @@ Item {
   // if it has one, and its page in the Proxmox UI otherwise.
   function guestWebUrl(guest) {
     if (!guest) return ""
-    return Api.guestWebUrl(host, guest, webPages[String(guest.vmid)] || "")
+    return Web.guestWebUrl(host, guest, webPages[String(guest.vmid)] || "")
   }
 
   function hasCustomWebPage(guest) {
     if (!guest) return false
-    return Api.normalizeWebUrl(webPages[String(guest.vmid)] || "") !== ""
+    return Web.normalizeWebUrl(webPages[String(guest.vmid)] || "") !== ""
   }
 
   function openWebUi(guest) {
@@ -1399,7 +1409,7 @@ Item {
 
   function openNodeWebUi(node) {
     if (!node || host === "") return
-    openUrl(Api.webUiNodeUrl(host, node))
+    openUrl(Web.webUiNodeUrl(host, node))
   }
 
   function openUrl(url) {

@@ -1,8 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { load, plain } from "./load.mjs";
+import * as Format from "../../core/format.mjs";
+import * as Rows from "../../core/rows.mjs";
+import * as Cluster from "../../cluster/cluster.mjs";
+import * as Health from "../../cluster/health.mjs";
+import * as GuestPage from "../../guest/page.mjs";
+import * as Power from "../../power/power.mjs";
+import * as Views from "../../views.mjs";
+import { plain } from "./load.mjs";
 
-const Model = load("Model.js");
 
 const thresholds = { memWarn: 0.9, memClear: 0.84 };
 
@@ -26,48 +32,48 @@ function state(over) {
 }
 
 test("formatting: compact and long forms", () => {
-  assert.equal(Model.shortBytes(0), "0");
-  assert.equal(Model.shortBytes(1536), "1.5K");
-  assert.equal(Model.formatBytes(10 * 1024 ** 3), "10.0 GB");
-  assert.equal(Model.formatPercent(0), "0%");
-  assert.equal(Model.formatPercent(0.051), "5.1%");
-  assert.equal(Model.formatPercent(0.5), "50%");
-  assert.equal(Model.formatPercent(-1), "—");
-  assert.equal(Model.formatUptime(42 * 86400), "42d");
-  assert.equal(Model.formatUptime(3 * 3600 + 120), "3h 2m");
-  assert.equal(Model.formatUptimeLong(0), "—");
-  assert.equal(Model.formatUptimeLong(86400 + 60), "1d 1m");
+  assert.equal(Format.shortBytes(0), "0");
+  assert.equal(Format.shortBytes(1536), "1.5K");
+  assert.equal(Format.formatBytes(10 * 1024 ** 3), "10.0 GB");
+  assert.equal(Format.formatPercent(0), "0%");
+  assert.equal(Format.formatPercent(0.051), "5.1%");
+  assert.equal(Format.formatPercent(0.5), "50%");
+  assert.equal(Format.formatPercent(-1), "—");
+  assert.equal(Format.formatUptime(42 * 86400), "42d");
+  assert.equal(Format.formatUptime(3 * 3600 + 120), "3h 2m");
+  assert.equal(Format.formatUptimeLong(0), "—");
+  assert.equal(Format.formatUptimeLong(86400 + 60), "1d 1m");
 });
 
 test("memory: a VM sitting at its ceiling has no balloon driver, so it reports nothing", () => {
-  assert.equal(Model.memoryReported({ type: "lxc", mem: 4, maxmem: 4 }), true);
-  assert.equal(Model.memoryReported({ type: "qemu", mem: 4e9, maxmem: 4e9 }), false);
-  assert.equal(Model.memoryReported({ type: "qemu", mem: 2e9, maxmem: 4e9 }), true);
-  assert.equal(Model.memoryReported({ type: "qemu", mem: 0, maxmem: 0 }), false);
+  assert.equal(Health.memoryReported({ type: "lxc", mem: 4, maxmem: 4 }), true);
+  assert.equal(Health.memoryReported({ type: "qemu", mem: 4e9, maxmem: 4e9 }), false);
+  assert.equal(Health.memoryReported({ type: "qemu", mem: 2e9, maxmem: 4e9 }), true);
+  assert.equal(Health.memoryReported({ type: "qemu", mem: 0, maxmem: 0 }), false);
 });
 
 test("health: running, HA error, memory pressure, stopped with autostart", () => {
-  assert.equal(Model.guestHealth(guest(), null, thresholds, false).alarming, false);
-  assert.equal(Model.guestHealth(guest({ hastate: "error" }), null, thresholds, false).reason, "HA error");
-  const full = Model.guestHealth(guest({ mem: 3.8e9 }), null, thresholds, false);
+  assert.equal(Health.guestHealth(guest(), null, thresholds, false).alarming, false);
+  assert.equal(Health.guestHealth(guest({ hastate: "error" }), null, thresholds, false).reason, "HA error");
+  const full = Health.guestHealth(guest({ mem: 3.8e9 }), null, thresholds, false);
   assert.equal(full.alarming, true);
   assert.match(full.reason, /memory/);
-  assert.equal(Model.guestHealth(guest({ type: "qemu", mem: 4e9 }), null, thresholds, false).alarming, false,
+  assert.equal(Health.guestHealth(guest({ type: "qemu", mem: 4e9 }), null, thresholds, false).alarming, false,
     "a VM without a balloon driver must not alarm");
-  assert.equal(Model.guestHealth(guest({ status: "stopped" }), { onboot: true }, thresholds, false).reason, "stopped, autostart on");
-  assert.equal(Model.guestHealth(guest({ status: "stopped" }), { onboot: false }, thresholds, false).alarming, false);
+  assert.equal(Health.guestHealth(guest({ status: "stopped" }), { onboot: true }, thresholds, false).reason, "stopped, autostart on");
+  assert.equal(Health.guestHealth(guest({ status: "stopped" }), { onboot: false }, thresholds, false).alarming, false);
 });
 
 test("health: an alarming guest clears only below the hysteresis band", () => {
   const hovering = guest({ mem: 3.5e9 }); // 87.5%: under the warn line, over the clear line
-  assert.equal(Model.guestHealth(hovering, null, thresholds, false).alarming, false);
-  assert.equal(Model.guestHealth(hovering, null, thresholds, true).alarming, true);
+  assert.equal(Health.guestHealth(hovering, null, thresholds, false).alarming, false);
+  assert.equal(Health.guestHealth(hovering, null, thresholds, true).alarming, true);
 });
 
 test("nodes: offline or out of memory is an alarm", () => {
-  assert.equal(Model.nodeHealth(node(), thresholds).alarming, false);
-  assert.equal(Model.nodeHealth(node({ status: "offline" }), thresholds).reason, "node is offline");
-  assert.equal(Model.nodeHealth(node({ mem: 31e9 }), thresholds).alarming, true);
+  assert.equal(Health.nodeHealth(node(), thresholds).alarming, false);
+  assert.equal(Health.nodeHealth(node({ status: "offline" }), thresholds).reason, "node is offline");
+  assert.equal(Health.nodeHealth(node({ mem: 31e9 }), thresholds).alarming, true);
 });
 
 test("splitResources: nodes and guests apart, templates hidden unless asked, sorted", () => {
@@ -79,11 +85,11 @@ test("splitResources: nodes and guests apart, templates hidden unless asked, sor
     { type: "storage", storage: "local" },
     { type: "node", node: "pve1", status: "online" },
   ];
-  const split = Model.splitResources(raw, { showTemplates: false });
+  const split = Cluster.splitResources(raw, { showTemplates: false });
   assert.deepEqual(plain(split.nodes.map((n) => n.name)), ["pve1", "pve2"]);
   assert.deepEqual(plain(split.guests.map((g) => g.vmid)), [102, 201]);
-  assert.equal(Model.splitResources(raw, { showTemplates: true }).guests.length, 3);
-  assert.equal(Model.splitResources(null, {}).guests.length, 0);
+  assert.equal(Cluster.splitResources(raw, { showTemplates: true }).guests.length, 3);
+  assert.equal(Cluster.splitResources(null, {}).guests.length, 0);
 });
 
 test("overview: sections in order, headers on first rows only, contiguous indexes", () => {
@@ -91,42 +97,42 @@ test("overview: sections in order, headers on first rows only, contiguous indexe
     guests: [guest({ vmid: 101 }), guest({ vmid: 102, type: "qemu", name: "vm" })],
     nodes: [node()],
   });
-  const rows = Model.buildRows(s);
+  const rows = Views.buildRows(s);
   assert.deepEqual(plain(rows.map((r) => r.sectionTitle).filter((t) => t !== "")),
     ["NODES", "CONTAINERS  ·  1", "VIRTUAL MACHINES  ·  1"]);
   assert.deepEqual(plain(rows.map((r) => r.index)), [...Array(rows.length).keys()]);
-  assert.deepEqual(plain(Model.sectionStarts(rows)), [0, 1, 2]);
+  assert.deepEqual(plain(Rows.sectionStarts(rows)), [0, 1, 2]);
 });
 
 test("overview: an alarming guest is listed under NEEDS ATTENTION as a copy", () => {
   const s = state({ guests: [guest({ vmid: 101, mem: 3.9e9 })], nodes: [node()] });
-  const rows = Model.buildRows(s);
+  const rows = Views.buildRows(s);
   assert.equal(rows[0].sectionTitle, "NEEDS ATTENTION");
   assert.equal(rows[0].key, "alert/pve/lxc/101");
   assert.equal(rows[0].trailing, "pve");
   const listed = rows.find((r) => r.key === "pve/lxc/101");
   assert.notEqual(listed.trailing, "pve", "editing the alert copy must not change the listed row");
-  assert.equal(Model.alarmCount(s), 1);
-  assert.deepEqual(plain(Model.updateAlarmMemo(s)), { "pve/lxc/101": true });
+  assert.equal(Health.alarmCount(s), 1);
+  assert.deepEqual(plain(Health.updateAlarmMemo(s)), { "pve/lxc/101": true });
 });
 
 test("overview: an empty cluster says so", () => {
-  const rows = Model.buildRows(state({ emptyMessage: "No guests on this cluster" }));
+  const rows = Views.buildRows(state({ emptyMessage: "No guests on this cluster" }));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].kind, "note");
 });
 
 test("search: matches name, vmid and node; says when nothing matches", () => {
   const s = state({ guests: [guest({ vmid: 101, name: "frigate" }), guest({ vmid: 205, name: "backups" })] });
-  assert.deepEqual(plain(Model.buildRows(Object.assign({}, s, { filter: "fri" })).map((r) => r.vmid)), [101]);
-  assert.deepEqual(plain(Model.buildRows(Object.assign({}, s, { filter: "205" })).map((r) => r.vmid)), [205]);
-  const none = Model.buildRows(Object.assign({}, s, { filter: "zzz" }));
+  assert.deepEqual(plain(Views.buildRows(Object.assign({}, s, { filter: "fri" })).map((r) => r.vmid)), [101]);
+  assert.deepEqual(plain(Views.buildRows(Object.assign({}, s, { filter: "205" })).map((r) => r.vmid)), [205]);
+  const none = Views.buildRows(Object.assign({}, s, { filter: "zzz" }));
   assert.equal(none[0].key, "no-match");
 });
 
 test("guest view: a VM's empty disk is shown as allocation, the address says where it came from", () => {
   const vm = guest({ vmid: 204, type: "qemu", disk: 0, maxdisk: 64e9 });
-  const rows = Model.buildRows(state({ guests: [vm], selectedGuest: vm, consoleAddress: "10.0.0.5", addressPinned: true }));
+  const rows = Views.buildRows(state({ guests: [vm], selectedGuest: vm, consoleAddress: "10.0.0.5", addressPinned: true }));
   const disk = rows.find((r) => r.key === "pve/qemu/204/disk");
   assert.equal(disk.kind, "kv");
   assert.match(disk.value, /allocated/);
@@ -134,18 +140,18 @@ test("guest view: a VM's empty disk is shown as allocation, the address says whe
 });
 
 test("guest view: a guest that disappeared says so", () => {
-  const rows = Model.buildGuestView(state({ selectedGuest: null }));
+  const rows = GuestPage.buildGuestView(state({ selectedGuest: null }));
   assert.equal(rows[0].key, "gone");
 });
 
 test("summary line: zero counts are left out", () => {
-  assert.equal(Model.clusterSummary([guest(), guest(), guest({ status: "stopped" })]), "2 up  ·  1 down");
-  assert.equal(Model.clusterSummary([]), "No guests");
-  assert.equal(Model.runningCount([guest(), guest({ status: "stopped" })]), 1);
+  assert.equal(Cluster.clusterSummary([guest(), guest(), guest({ status: "stopped" })]), "2 up  ·  1 down");
+  assert.equal(Cluster.clusterSummary([]), "No guests");
+  assert.equal(Cluster.runningCount([guest(), guest({ status: "stopped" })]), 1);
 });
 
 test("cluster strings lose control and bidi characters where they enter", () => {
-  const split = Model.splitResources([
+  const split = Cluster.splitResources([
     { type: "qemu", vmid: 5, name: "evil\u001b]52;c;Zm9v\u0007name\u202egnp\u061c\u2028.exe", node: "pve\u001b[31m", status: "running\u0000" },
     { type: "node", node: "pve\u009b2J", status: "online" },
   ], {});
@@ -158,26 +164,26 @@ test("cluster strings lose control and bidi characters where they enter", () => 
 test("one response lists at most 2000 guests, lowest vmids first, and says which cap was hit", () => {
   const raw = [];
   for (let i = 2500; i > 0; i--) raw.push({ type: "lxc", vmid: i, name: "g" + i, node: "pve", status: "stopped" });
-  const split = Model.splitResources(raw, {});
+  const split = Cluster.splitResources(raw, {});
   assert.equal(split.guests.length, 2000);
   assert.equal(split.guests[0].vmid, 1);
   assert.equal(split.guests[1999].vmid, 2000);
   assert.equal(split.guestsLeftOut, 500);
   assert.equal(split.nodesLeftOut, 0);
-  const note = Model.buildRows(state({ guests: split.guests, guestsLeftOut: 500 })).find((r) => r.key === "left-out").name;
+  const note = Views.buildRows(state({ guests: split.guests, guestsLeftOut: 500 })).find((r) => r.key === "left-out").name;
   assert.match(note, /500 guests past the first 2000/);
   assert.match(note, /not in the counts above/);
   assert.doesNotMatch(note, /nodes/, "only the cap that was hit");
-  const one = Model.splitResources([{ type: "lxc", vmid: 1 }], {});
+  const one = Cluster.splitResources([{ type: "lxc", vmid: 1 }], {});
   assert.equal(one.guestsLeftOut + one.nodesLeftOut, 0);
-  assert.equal(Model.buildRows(state({ guests: one.guests })).find((r) => r.key === "left-out"), undefined);
+  assert.equal(Views.buildRows(state({ guests: one.guests })).find((r) => r.key === "left-out"), undefined);
 });
 
 test("the caps hold while a response is read: past the cut, records are never built", () => {
   // Ascending vmids: once the first 4000 have been held and cut back to 2000,
   // every later guest sorts after the last one kept and is skipped unbuilt.
   let built = 0;
-  const kept = Model.lowest(2000, (a, b) => a.vmid - b.vmid);
+  const kept = Cluster.lowest(2000, (a, b) => a.vmid - b.vmid);
   for (let i = 1; i <= 50000; i++) kept.offer({ vmid: i }, () => { built++; return { vmid: i }; });
   const result = kept.result();
   assert.equal(built, 4000);
@@ -199,7 +205,7 @@ test("the caps keep the lowest entries whatever order the response uses", () => 
     const j = seed % (i + 1);
     [raw[i], raw[j]] = [raw[j], raw[i]];
   }
-  const split = Model.splitResources(raw, {});
+  const split = Cluster.splitResources(raw, {});
   assert.deepEqual(plain(split.guests.map((g) => g.vmid)), Array.from({ length: 2000 }, (_, i) => i + 1));
   assert.equal(split.guestsLeftOut, 28000);
   assert.equal(split.nodes.length, 200);
@@ -208,34 +214,34 @@ test("the caps keep the lowest entries whatever order the response uses", () => 
   assert.equal(split.nodes[1].name, "n601");
   assert.equal(split.nodes[199].name, "n799");
   assert.equal(split.nodesLeftOut, 200);
-  assert.equal(Model.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
+  assert.equal(Cluster.splitResources([null, 3, "x", { type: "lxc", vmid: 9 }], {}).guests.length, 1);
 });
 
 test("splitResources keeps the pool, which permissions inherit through", () => {
-  const split = Model.splitResources([{ type: "qemu", vmid: 5, pool: "lab" }, { type: "lxc", vmid: 6 }], {});
+  const split = Cluster.splitResources([{ type: "qemu", vmid: 5, pool: "lab" }, { type: "lxc", vmid: 6 }], {});
   assert.deepEqual(plain(split.guests.map((g) => g.pool)), ["lab", ""]);
 });
 
 test("power actions: what each state offers in the list and the guest view", () => {
   const vm = (over) => guest(Object.assign({ type: "qemu" }, over));
-  assert.deepEqual(plain(Model.powerActions(vm(), false, "list")), ["shutdown", "reboot"]);
-  assert.deepEqual(plain(Model.powerActions(vm(), false, "guest")), ["shutdown", "reboot", "suspend"]);
-  assert.deepEqual(plain(Model.powerActions(guest(), false, "guest")), ["shutdown", "reboot"], "no suspend for a container");
-  assert.deepEqual(plain(Model.powerActions(vm({ status: "stopped" }), false, "list")), ["start"]);
-  assert.deepEqual(plain(Model.powerActions(vm(), true, "guest")), ["resume"]);
-  assert.deepEqual(plain(Model.powerActions(vm(), true, "list")), []);
-  assert.deepEqual(plain(Model.powerActions(vm({ lock: "backup" }), false, "guest")), []);
-  assert.equal(Model.powerNeedsConfirm("shutdown"), true);
-  assert.equal(Model.powerNeedsConfirm("start"), false);
-  assert.equal(Model.powerNeedsConfirm("resume"), false);
+  assert.deepEqual(plain(Power.powerActions(vm(), false, "list")), ["shutdown", "reboot"]);
+  assert.deepEqual(plain(Power.powerActions(vm(), false, "guest")), ["shutdown", "reboot", "suspend"]);
+  assert.deepEqual(plain(Power.powerActions(guest(), false, "guest")), ["shutdown", "reboot"], "no suspend for a container");
+  assert.deepEqual(plain(Power.powerActions(vm({ status: "stopped" }), false, "list")), ["start"]);
+  assert.deepEqual(plain(Power.powerActions(vm(), true, "guest")), ["resume"]);
+  assert.deepEqual(plain(Power.powerActions(vm(), true, "list")), []);
+  assert.deepEqual(plain(Power.powerActions(vm({ lock: "backup" }), false, "guest")), []);
+  assert.equal(Power.powerNeedsConfirm("shutdown"), true);
+  assert.equal(Power.powerNeedsConfirm("start"), false);
+  assert.equal(Power.powerNeedsConfirm("resume"), false);
 });
 
 test("guest rows: power only for allowed guests, and a running action takes over the row", () => {
   const s = state({ guests: [guest({ vmid: 101 }), guest({ vmid: 102 })], powerGuests: { "pve/lxc/101": true } });
-  const rows = Model.buildRows(s);
+  const rows = Views.buildRows(s);
   assert.deepEqual(plain(rows.find((r) => r.vmid === 101).powerActions), ["shutdown", "reboot"]);
   assert.deepEqual(plain(rows.find((r) => r.vmid === 102).powerActions), [], "a read-only guest offers nothing");
-  const busy = Model.buildRows(Object.assign({}, s, { powerTask: { key: "pve/lxc/101", action: "shutdown" } }));
+  const busy = Views.buildRows(Object.assign({}, s, { powerTask: { key: "pve/lxc/101", action: "shutdown" } }));
   const row = busy.find((r) => r.vmid === 101);
   assert.equal(row.detail, "shutting down…");
   assert.equal(row.led, "busy");
@@ -245,7 +251,7 @@ test("guest rows: power only for allowed guests, and a running action takes over
 test("guest view: a POWER row for allowed guests, resume while paused", () => {
   const vm = guest({ vmid: 204, type: "qemu" });
   const base = { guests: [vm], selectedGuest: vm, powerGuests: { "pve/qemu/204": true } };
-  const power = (over) => Model.buildRows(state(Object.assign({}, base, over))).find((r) => r.kind === "power");
+  const power = (over) => Views.buildRows(state(Object.assign({}, base, over))).find((r) => r.kind === "power");
   assert.deepEqual(plain(power({}).actions.map((a) => a.id)), ["shutdown", "reboot", "suspend"]);
   assert.equal(power({}).sectionTitle, "POWER");
   const paused = power({ guestStatus: { key: "pve/qemu/204", data: { status: "running", qmpstatus: "paused" } } });
@@ -258,30 +264,30 @@ test("guest view: a POWER row for allowed guests, resume while paused", () => {
 
 test("node power: online nodes offer reboot and shut down, and the question counts the guests", () => {
   const node = { name: "pve", status: "online", uptime: 5000 };
-  assert.deepEqual(plain(Model.nodePowerActions(node)), ["reboot", "shutdown"]);
-  assert.deepEqual(plain(Model.nodePowerActions({ name: "pve", status: "offline" })), []);
-  assert.deepEqual(plain(Model.nodePowerActions(null)), []);
+  assert.deepEqual(plain(Power.nodePowerActions(node)), ["reboot", "shutdown"]);
+  assert.deepEqual(plain(Power.nodePowerActions({ name: "pve", status: "offline" })), []);
+  assert.deepEqual(plain(Power.nodePowerActions(null)), []);
   const guests = [guest({ vmid: 1 }), guest({ vmid: 2 }), guest({ vmid: 3, status: "stopped" }), guest({ vmid: 4, node: "pve2" })];
-  assert.equal(Model.nodeQuestion("shutdown", node, guests),
+  assert.equal(Power.nodeQuestion("shutdown", node, guests),
     "The 2 guests running on it stop too. Nothing here can turn the host back on.");
-  assert.match(Model.nodeQuestion("reboot", node, guests.slice(0, 1)), /^The guest running on it stops too\. Only guests set to start/);
-  assert.match(Model.nodeQuestion("reboot", node, []), /^No guest is running on it\./);
+  assert.match(Power.nodeQuestion("reboot", node, guests.slice(0, 1)), /^The guest running on it stops too\. Only guests set to start/);
+  assert.match(Power.nodeQuestion("reboot", node, []), /^No guest is running on it\./);
 });
 
 test("node power: under way until the node is back with a fresh uptime", () => {
   const sent = { key: "node/pve", action: "reboot", uptime: 5000, at: 1000 };
   const node = (uptime, name) => ({ name: name || "pve", status: "online", uptime });
-  assert.equal(Model.nodeGoing(sent, node(5000), 2000), "reboot", "down: the last figures stay");
-  assert.equal(Model.nodeGoing(sent, node(5060), 61000), "reboot", "still stopping its guests");
-  assert.equal(Model.nodeGoing(sent, node(12), 90000), "", "back up");
-  assert.equal(Model.nodeGoing(sent, node(5000), 1000 + 600000), "", "given up on after ten minutes");
-  assert.equal(Model.nodeGoing(sent, node(5000, "pve2"), 2000), "", "another node");
-  assert.equal(Model.nodeGoing(null, node(5000), 2000), "");
+  assert.equal(Power.nodeGoing(sent, node(5000), 2000), "reboot", "down: the last figures stay");
+  assert.equal(Power.nodeGoing(sent, node(5060), 61000), "reboot", "still stopping its guests");
+  assert.equal(Power.nodeGoing(sent, node(12), 90000), "", "back up");
+  assert.equal(Power.nodeGoing(sent, node(5000), 1000 + 600000), "", "given up on after ten minutes");
+  assert.equal(Power.nodeGoing(sent, node(5000, "pve2"), 2000), "", "another node");
+  assert.equal(Power.nodeGoing(null, node(5000), 2000), "");
 });
 
 test("node view: a POWER row only when the token may power the node", () => {
   const node = { name: "pve", status: "online", cpu: 0.1, maxcpu: 4, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 5000 };
-  const power = (over) => Model.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).find((r) => r.kind === "power");
+  const power = (over) => Views.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).find((r) => r.kind === "power");
   assert.equal(power({}), undefined, "guest rights alone show nothing here");
   const row = power({ powerNode: true });
   assert.equal(row.guestKey, "node/pve");
@@ -293,18 +299,18 @@ test("node view: a POWER row only when the token may power the node", () => {
 test("wake: a host that is off leads the overview and takes over its own page", () => {
   const node = { name: "pve", status: "online", cpu: 0.1, maxcpu: 4, mem: 1, maxmem: 2, disk: 1, maxdisk: 2, uptime: 5000 };
   const wake = (over) => Object.assign({ name: "pve", waking: false, problem: "" }, over);
-  const rows = Model.buildRows(state({ guests: [guest()], nodes: [node], wake: wake() }));
+  const rows = Views.buildRows(state({ guests: [guest()], nodes: [node], wake: wake() }));
   assert.equal(rows[0].key, "wake");
   assert.equal(rows[0].selectable, true);
   assert.deepEqual(plain(rows[0].actions), [{ id: "wake", label: "Turn on" }]);
   assert.equal(rows[0].pending, "pve is not answering");
-  const waking = Model.buildRows(state({ guests: [guest()], wake: wake({ waking: true }) }))[0];
+  const waking = Views.buildRows(state({ guests: [guest()], wake: wake({ waking: true }) }))[0];
   assert.equal(waking.actions.length, 0, "no second press while waking");
   assert.equal(waking.selectable, true, "the cursor stays on it");
-  assert.equal(Model.buildRows(state({ guests: [guest()], wake: wake({ problem: "why" }) }))[0].pending, "why");
-  assert.deepEqual(plain(Model.buildRows(state({ guests: [], nodes: [], wake: wake() })).map((r) => r.key)), ["wake"],
+  assert.equal(Views.buildRows(state({ guests: [guest()], wake: wake({ problem: "why" }) }))[0].pending, "why");
+  assert.deepEqual(plain(Views.buildRows(state({ guests: [], nodes: [], wake: wake() })).map((r) => r.key)), ["wake"],
     "after a restart with the host off, that is all there is");
-  const page = (over) => Model.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).filter((r) => r.kind === "power");
+  const page = (over) => Views.buildRows(state(Object.assign({ nodes: [node], selectedNode: node }, over))).filter((r) => r.kind === "power");
   assert.deepEqual(plain(page({ wake: wake(), powerNode: true }).map((r) => r.key)), ["wake"], "instead of shut down");
   assert.equal(page({ wake: wake({ name: "pve2" }) }).length, 0, "another host's page");
   assert.equal(page({ nodeGoing: "reboot" })[0].pending, "rebooting…", "restarting, so nothing to turn on");

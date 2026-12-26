@@ -1,5 +1,5 @@
-// The real request path for a power action: Api.curlConfig on stdin to the
-// constant Api.curlGet() command, exactly as Service.qml's Request runs it,
+// The real request path for a power action: Transport.curlConfig on stdin to the
+// constant Transport.curlGet() command, exactly as Service.qml's Request runs it,
 // against a local HTTPS server standing in for Proxmox. Uses openssl, bash and
 // curl, which CI's runners and Omarchy both have.
 import { test, before, after } from "node:test";
@@ -9,9 +9,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { load } from "./load.mjs";
+import * as Transport from "../../core/transport.mjs";
+import * as Permissions from "../../power/permissions.mjs";
+import * as Power from "../../power/power.mjs";
 
-const Api = load("Api.js");
 const TOKEN = "omaprox@pve!test=11111111-2222-3333-4444-555555555555";
 const UPID = "UPID:pve:00001234:0000ABCD:65000000:qmstart:202:omaprox@pve!test:";
 
@@ -61,18 +62,18 @@ after(() => {
 // What Service.qml's Request does, asynchronously so the server above can answer.
 function request(url, options) {
   return new Promise((resolve) => {
-    const [shell, flag, script] = Api.curlGet();
+    const [shell, flag, script] = Transport.curlGet();
     const child = spawn(shell, [flag, script]);
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
-    child.on("close", (code) => resolve({ code, response: Api.parseResponse(out) }));
-    child.stdin.end(Api.curlConfig(TOKEN, url, options));
+    child.on("close", (code) => resolve({ code, response: Transport.parseResponse(out) }));
+    child.stdin.end(Transport.curlConfig(TOKEN, url, options));
   });
 }
 
 test("a power action is a POST with an empty body and the token header, and returns its task", async () => {
   const before = seen.length;
-  const { code, response } = await request(Api.powerUrl(host, "pve", "qemu", 202, "start"),
+  const { code, response } = await request(Power.powerUrl(host, "pve", "qemu", 202, "start"),
     { caCert: join(dir, "ca.pem"), method: "POST" });
   assert.equal(code, 0);
   assert.equal(response.ok, true);
@@ -87,8 +88,8 @@ test("a power action is a POST with an empty body and the token header, and retu
 
 test("a node action is a POST whose whole body is its one command", async () => {
   const before = seen.length;
-  const { code } = await request(Api.nodePowerUrl(host, "pve", "shutdown"),
-    { caCert: join(dir, "ca.pem"), method: "POST", body: Api.nodePowerBody("shutdown") });
+  const { code } = await request(Power.nodePowerUrl(host, "pve", "shutdown"),
+    { caCert: join(dir, "ca.pem"), method: "POST", body: Power.nodePowerBody("shutdown") });
   assert.equal(code, 0);
   const sent = seen[before];
   assert.equal(sent.method, "POST");
@@ -98,7 +99,7 @@ test("a node action is a POST whose whole body is its one command", async () => 
 
 test("the task is polled at its encoded UPID until Proxmox says it stopped", async () => {
   const before = seen.length;
-  const { response } = await request(Api.taskStatusUrl(host, "pve", UPID), { caCert: join(dir, "ca.pem") });
+  const { response } = await request(Power.taskStatusUrl(host, "pve", UPID), { caCert: join(dir, "ca.pem") });
   assert.equal(seen[before].method, "GET");
   assert.equal(seen[before].url, "/api2/json/nodes/pve/tasks/" + encodeURIComponent(UPID) + "/status");
   assert.equal(response.data.status, "stopped");
@@ -106,14 +107,14 @@ test("the task is polled at its encoded UPID until Proxmox says it stopped", asy
 });
 
 test("the permissions answer feeds the privilege check", async () => {
-  const { response } = await request(Api.permissionsUrl(host), { caCert: join(dir, "ca.pem") });
-  assert.equal(Api.hasPrivilege(response.data, 202, "", "VM.PowerMgmt"), true);
-  assert.equal(Api.hasPrivilege(response.data, 203, "", "VM.PowerMgmt"), false);
+  const { response } = await request(Permissions.permissionsUrl(host), { caCert: join(dir, "ca.pem") });
+  assert.equal(Permissions.hasPrivilege(response.data, 202, "", "VM.PowerMgmt"), true);
+  assert.equal(Permissions.hasPrivilege(response.data, 203, "", "VM.PowerMgmt"), false);
 });
 
 test("without the CA, curl refuses before anything reaches the server", async () => {
   const before = seen.length;
-  const { code } = await request(Api.powerUrl(host, "pve", "qemu", 202, "start"), { method: "POST" });
+  const { code } = await request(Power.powerUrl(host, "pve", "qemu", 202, "start"), { method: "POST" });
   assert.equal(code, 60);
   assert.equal(seen.length, before, "no request, so no token, reached the server");
 });

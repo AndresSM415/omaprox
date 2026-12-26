@@ -45,7 +45,7 @@ done
 # terminal, which acts on control characters (ESC starts an escape sequence,
 # and OSC 52 alone replaces the clipboard). A name is letters, digits and
 # . _ -; nothing else survives. The panel checks names too
-# (Api.consoleValueError); this holds for any other caller.
+# (consoleValueError in console/console.mjs); this holds for any other caller.
 GUESS=${GUESS//[^A-Za-z0-9._-]/}
 
 # A vmid is a Proxmox integer, and it is matched against the contents of the

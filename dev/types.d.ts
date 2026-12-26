@@ -1,9 +1,8 @@
-// The shapes the plugin's JavaScript passes around. Api.js and Model.js are
-// plain scripts that QML imports as namespaces, so their JSDoc names these
-// global declarations directly. Nothing in this file ships or runs: it exists
-// so `npm run typecheck` can hold both files to the same definitions.
+// The shapes the plugin's modules pass around. Their JSDoc names these global
+// declarations directly. Nothing in this file ships or runs: it exists so
+// `npm run typecheck` can hold every module to the same definitions.
 
-/** A container or VM, as Model.splitResources() keeps it. */
+/** A container or VM, as Cluster.splitResources() keeps it. */
 interface Guest {
   vmid: number
   name: string
@@ -29,7 +28,7 @@ interface Guest {
   pool: string
 }
 
-/** A cluster node, as Model.splitResources() keeps it. */
+/** A cluster node, as Cluster.splitResources() keeps it. */
 interface PveNode {
   kind: string
   name: string
@@ -43,7 +42,7 @@ interface PveNode {
   uptime: number
 }
 
-/** What Api.readConfig() makes of a guest's config. */
+/** What GuestConfig.readConfig() makes of a guest's config. */
 interface GuestConfig {
   ostype: string
   windows: boolean
@@ -66,7 +65,7 @@ interface Thresholds {
   memClear: number
 }
 
-/** The verdict Model.guestHealth() gives one guest. */
+/** The verdict Health.guestHealth() gives one guest. */
 interface Health {
   state: string
   /** run | pause | stop | crit, and busy while a power action runs */
@@ -100,13 +99,13 @@ interface ModelState {
   /** Guests and nodes past the per-response caps. */
   guestsLeftOut?: number
   nodesLeftOut?: number
-  /** Guest keys the token may power (Api.hasPrivilege). */
+  /** Guest keys the token may power (Permissions.hasPrivilege). */
   powerGuests?: Record<string, boolean>
   /** The one power action in flight. */
   powerTask?: { key: string; action: string } | null
   /** Whether the token may power the open node (Sys.PowerMgmt). */
   powerNode?: boolean
-  /** The host is not answering and can be woken (Api.parseWakeStore). */
+  /** The host is not answering and can be woken (Wake.parseWakeStore). */
   wake?: { name: string; waking: boolean; problem: string } | null
   /** The action sent to the open node and still under way, or "". */
   nodeGoing?: string
@@ -168,7 +167,7 @@ interface RowGroup {
   rows: Row[]
 }
 
-/** Api.parseResponse()'s one shape for every outcome of a request. */
+/** Transport.parseResponse()'s one shape for every outcome of a request. */
 interface ApiResponse {
   ok: boolean
   /** The token was rejected (401) or lacks permission (403). */

@@ -1,4 +1,4 @@
-// Custom console templates, rendered by Api.renderCommand and run with bash the
+// Custom console templates, rendered by Console.renderCommand and run with bash the
 // way Service.runInTerminal runs them. Each value is quoted for where it sits
 // in the template, and the cluster's values must be plain names before
 // anything is rendered at all.
@@ -8,9 +8,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { load } from "./load.mjs";
+import * as Console from "../../console/console.mjs";
 
-const Api = load("Api.js");
 
 // Values a setting could hold (guestUser is the user's own): quoting alone has
 // to keep each one literal wherever the template puts it.
@@ -30,7 +29,7 @@ const cluster = { vmid: "101", name: "win11", node: "pve", host: "10.0.0.2", add
 function run(template, values, files) {
   const dir = mkdtempSync(join(tmpdir(), "omaprox-tpl-"));
   for (const f of files || []) writeFileSync(join(dir, f), "");
-  const rendered = Api.renderCommand(template, Object.assign({}, cluster, values));
+  const rendered = Console.renderCommand(template, Object.assign({}, cluster, values));
   assert.equal(rendered.error, "");
   const out = spawnSync("bash", ["-c", rendered.script, "omaprox"], { cwd: dir, encoding: "utf8" });
   const created = readdirSync(dir).filter((f) => !(files || []).includes(f));
@@ -65,7 +64,7 @@ test("the rest of the template is the user's: its globbing, $1 and $( ) behave a
 });
 
 test("the default container command runs as written", () => {
-  const rendered = Api.renderCommand("ssh -t {nodeUser}@{node} pct enter {vmid}", Object.assign({ nodeUser: "root" }, cluster));
+  const rendered = Console.renderCommand("ssh -t {nodeUser}@{node} pct enter {vmid}", Object.assign({ nodeUser: "root" }, cluster));
   const out = spawnSync("bash", ["-c", "ssh() { printf '[%s]' \"$@\"; }; " + rendered.script], { encoding: "utf8" });
   assert.equal(out.stdout, "[-t][root@pve][pct][enter][101]");
 });
@@ -73,10 +72,10 @@ test("the default container command runs as written", () => {
 test("cluster values that are not plain ids, names or addresses stop the launch", () => {
   for (const [key, value] of [["name", "x;y"], ["name", "a b"], ["name", "$(id)"], ["name", 'x"y'], ["name", "-rf"],
     ["name", "${HOME}"], ["node", "pve`id`"], ["vmid", "101;id"], ["address", "10.0.0.5;id"], ["host", "a b"]]) {
-    const rendered = Api.renderCommand("echo {" + key + "}", Object.assign({}, cluster, { [key]: value }));
+    const rendered = Console.renderCommand("echo {" + key + "}", Object.assign({}, cluster, { [key]: value }));
     assert.notEqual(rendered.error, "", key + "=" + JSON.stringify(value));
     assert.equal(rendered.script, "");
   }
-  assert.equal(Api.consoleValueError(cluster), "");
-  assert.equal(Api.consoleValueError({ address: "", host: "[fd00::1]" }), "");
+  assert.equal(Console.consoleValueError(cluster), "");
+  assert.equal(Console.consoleValueError({ address: "", host: "[fd00::1]" }), "");
 });

@@ -45,14 +45,14 @@ that does.
 
 - **Data from the cluster is untrusted input**, because guest names, node names,
   addresses and config text are chosen by whoever controls a guest.
-  - *Where:* `Model.cleanText` strips control and bidi characters, and
-    `Api.consoleValueError` refuses anything but plain ids, names and addresses
+  - *Where:* `Format.cleanText` strips control and bidi characters, and
+    `Console.consoleValueError` refuses anything but plain ids, names and addresses
     before a console launch.
 - **Rendering:** every `Text` uses `textFormat: Text.PlainText`.
 - **Shell crossings:**
   - commands are argv arrays;
   - helpers take `--` and validate their arguments;
-  - console templates quote each value for where it sits (`Api.renderCommand`).
+  - console templates quote each value for where it sits (`Console.renderCommand`).
 - **Secrets never reach argv or `shell.json`.**
   - *Where:* the API token goes to curl on stdin (`curl -q -K -`), the RDP
     password to FreeRDP through `/args-from:stdin`, and copied text to
@@ -61,7 +61,7 @@ that does.
   - There is no insecure option and no retry without verification.
   - Only `https` is allowed (`proto = "=https"`), and `-q` keeps `~/.curlrc`
     out.
-  - A stock Proxmox is verified against its cluster CA (`Api.curlConfig`).
+  - A stock Proxmox is verified against its cluster CA (`Transport.curlConfig`).
 - **RDP and SSH identities are confirmed by the user once, then enforced.**
   - *RDP:* FreeRDP runs with a pinned SHA-256 fingerprint, in an isolated home
     with no other trust sources (`omaprox-rdp`). The cleanup of that home is
@@ -78,13 +78,13 @@ that does.
 - **Everything is bounded:**
   - **Requests:** each has a deadline. *Where:* curl's `max-time` and the
     request watchdog in `Service.qml`.
-  - **Responses:** capped twice. *Where:* `max-filesize` in `Api.curlConfig`
-    and `head -c` in `Api.curlGet`.
+  - **Responses:** capped twice. *Where:* `max-filesize` in `Transport.curlConfig`
+    and `head -c` in `Transport.curlGet`.
   - **Items:** capped while parsing, before anything is sorted or kept. A byte
-    cap alone isn't accepted as the bound. *Where:* `Model.lowest` in
-    `Model.splitResources`.
+    cap alone isn't accepted as the bound. *Where:* `Cluster.lowest` in
+    `Cluster.splitResources`.
   - **Local files:** polled with one `stat`, never watched or read whole.
-    *Where:* `Api.statCommand`/`Api.boundedRead` in `Service.qml`: the token
+    *Where:* `Files.statCommand`/`Files.boundedRead` in `Service.qml`: the token
     is read up to 4 KiB, a store up to 64 KiB, and the CA only checked to be
     there.
   - **Logs:** FreeRDP's output is capped at 64 KiB and the rest discarded
@@ -108,8 +108,8 @@ that does.
   - *Where:* `Service.askPermission` asks Proxmox about the exact guest or node before
     every action and `Service.sendPower` runs only on its yes;
     `Service.confirmPower` ignores an answer given within
-    `powerConfirmDelayMs`; `Api.powerUrl` builds URLs for the five endpoints in
-    `Api.POWER_ENDPOINTS` alone, and `Api.nodePowerBody` knows two commands. A
+    `powerConfirmDelayMs`; `Power.powerUrl` builds URLs for the five endpoints in
+    `Power.POWER_ENDPOINTS` alone, and `Power.nodePowerBody` knows two commands. A
     node's question is not answered by Enter (`Panel.enterAnswers`). The `IpcHandler` in `Panel.qml` has no power
     function.
   - Turning a host on sends one Wake-on-LAN broadcast on the local network

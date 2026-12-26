@@ -2,7 +2,9 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../Model.js" as Model
+import "../core/format.mjs" as Format
+import "cluster.mjs" as Cluster
+import "../power/power.mjs" as Power
 import ".."
 import "../ui"
 
@@ -29,7 +31,7 @@ Item {
   // Keyed by the guest rather than the row, so the copy under NEEDS
   // ATTENTION and the row in its own section behave as one guest.
   readonly property bool hasCursor: entry.panel.cursorActive && entry.panel.cursorIndex === entry.rowIndex
-  readonly property string guestKey: entry.guest ? Model.guestKey(entry.guest) : ""
+  readonly property string guestKey: entry.guest ? Cluster.guestKey(entry.guest) : ""
   readonly property bool confirming: entry.hasCursor && entry.guestKey !== ""
     && !!Pve.powerConfirm && Pve.powerConfirm.view === "list" && Pve.powerConfirm.key === entry.guestKey
   readonly property bool showPower: entry.hasCursor && !entry.confirming
@@ -143,7 +145,7 @@ Item {
     anchors.left: parent.left
     anchors.leftMargin: Style.space(3)
     anchors.verticalCenter: parent.verticalCenter
-    iconText: entry.isRdp ? Model.glyphFor("rdp") : Model.glyphFor("terminal")
+    iconText: entry.isRdp ? Format.glyphFor("rdp") : Format.glyphFor("terminal")
     tooltipText: {
       if (!entry.row) return ""
       if (!entry.hasConsole) return entry.row.name + " is not running"
@@ -174,7 +176,7 @@ Item {
       model: entry.showPower ? entry.row.powerActions : []
       delegate: PanelActionButton {
         iconText: entry.panel.powerGlyph(modelData)
-        tooltipText: Model.powerWords(modelData).label + " " + (entry.row ? entry.row.name : "")
+        tooltipText: Power.powerWords(modelData).label + " " + (entry.row ? entry.row.name : "")
           + "  (" + entry.panel.powerKeyFor(modelData) + ")"
         foreground: entry.panel.dim
         hoverColor: entry.panel.foreground
@@ -201,7 +203,7 @@ Item {
     Text {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
-      text: entry.confirming ? Model.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "?" : ""
+      text: entry.confirming ? Power.powerWords(Pve.powerConfirm.action).label.toLowerCase() + "?" : ""
       color: Commons.Color.accent
       font.family: entry.panel.fontFamily
       font.pixelSize: Style.font.caption

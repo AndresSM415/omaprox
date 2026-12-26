@@ -71,7 +71,7 @@ EXTRA_ARGS=("$@")
 # relaunches itself through uwsm-app, which hands its arguments to systemd and
 # so substitutes ${VAR} and $$ in them. A name is letters, digits and . _ - (an
 # address label adds : [ ]); nothing else survives. The panel checks names too
-# (Api.consoleValueError); this holds for any other caller.
+# (consoleValueError in console/console.mjs); this holds for any other caller.
 LABEL=${LABEL//[^A-Za-z0-9._:\[\]-]/}
 
 if [[ -z $ADDRESS && -z $VMID ]]; then

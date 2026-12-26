@@ -11,6 +11,10 @@
     "target": "ES2017",
     "lib": ["ES2017"],
     "types": [],
+    // As the engine and Node resolve them: by the path that is written.
+    "module": "nodenext",
     "skipLibCheck": true
-  }
+  },
+  "include": ["types.d.ts", "../*.mjs", "../*/*.mjs"],
+  "exclude": ["*.mjs", "node_modules", "../docs"]
 }

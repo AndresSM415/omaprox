@@ -1,21 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { load, plain } from "./load.mjs";
+import * as Address from "../../core/address.mjs";
+import * as Transport from "../../core/transport.mjs";
+import * as Files from "../../core/files.mjs";
+import * as NodePage from "../../cluster/node.mjs";
+import * as GuestConfig from "../../guest/config.mjs";
+import * as Permissions from "../../power/permissions.mjs";
+import * as Power from "../../power/power.mjs";
+import * as Wake from "../../wake/wake.mjs";
+import * as Console from "../../console/console.mjs";
+import * as Web from "../../console/web.mjs";
+import { plain } from "./load.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const Api = load("Api.js");
 
 test("credentials: the line Proxmox prints, on its own", () => {
-  const c = Api.parseCredentials("root@pam!omaprox=0f2c-11\n");
+  const c = Files.parseCredentials("root@pam!omaprox=0f2c-11\n");
   assert.equal(c.token, "root@pam!omaprox=0f2c-11");
   assert.equal(c.error, "");
 });
 
 test("credentials: key = value forms, quotes, comments and a pasted prefix", () => {
-  const c = Api.parseCredentials([
+  const c = Files.parseCredentials([
     "# comment",
     "host = 'pve01.lan'",
     "token: PVEAPIToken=user@pve!t=abc",
@@ -25,45 +34,45 @@ test("credentials: key = value forms, quotes, comments and a pasted prefix", () 
 });
 
 test("credentials: id and secret on separate lines are joined", () => {
-  const c = Api.parseCredentials("tokenid = root@pam!x\nsecret = s3cret");
+  const c = Files.parseCredentials("tokenid = root@pam!x\nsecret = s3cret");
   assert.equal(c.token, "root@pam!x=s3cret");
 });
 
 test("credentials: a token without its !name part is reported", () => {
-  assert.match(Api.parseCredentials("token = root@pam=abc").error, /!name/);
+  assert.match(Files.parseCredentials("token = root@pam=abc").error, /!name/);
 });
 
 test("host: scheme and port are filled in, an explicit one is kept", () => {
-  assert.equal(Api.normalizeHost("pve01.lan"), "https://pve01.lan:8006");
-  assert.equal(Api.normalizeHost("https://pve01.lan:443/"), "https://pve01.lan:443");
-  assert.equal(Api.normalizeHost("[fd00::1]"), "https://[fd00::1]:8006");
-  assert.equal(Api.hostAuthority("https://pve01.lan:8006"), "pve01.lan");
+  assert.equal(Address.normalizeHost("pve01.lan"), "https://pve01.lan:8006");
+  assert.equal(Address.normalizeHost("https://pve01.lan:443/"), "https://pve01.lan:443");
+  assert.equal(Address.normalizeHost("[fd00::1]"), "https://[fd00::1]:8006");
+  assert.equal(Address.hostAuthority("https://pve01.lan:8006"), "pve01.lan");
 });
 
 test("host label: a name is shortened to its first label, an address never is", () => {
-  assert.equal(Api.hostLabel("pve01.home.lan"), "pve01");
-  assert.equal(Api.hostLabel("10.0.20.2"), "10.0.20.2");
+  assert.equal(Address.hostLabel("pve01.home.lan"), "pve01");
+  assert.equal(Address.hostLabel("10.0.20.2"), "10.0.20.2");
 });
 
 test("hostError: only plainly-a-host HTTPS hosts are usable", () => {
   for (const ok of ["pve01.lan", "10.0.0.1:8006", "https://pve01.lan:8006/", "https://[fd00::1]:8006", ""])
-    assert.equal(Api.hostError(ok), "", ok);
+    assert.equal(Address.hostError(ok), "", ok);
   for (const bad of ["http://pve01.lan", "ftp://x", "pve.lan/api2", "user@pve.lan", "https://a@b", "pve.lan?x=1"])
-    assert.notEqual(Api.hostError(bad), "", bad);
+    assert.notEqual(Address.hostError(bad), "", bad);
 });
 
 test("validAddress: hostnames and IP literals, never options, lines or markup", () => {
   for (const ok of ["pve01.lan", "10.0.0.5", "10.0.0.5:3390", "win_11", "fd00::5", "[fd00::5]:3389"])
-    assert.equal(Api.validAddress(ok), true, ok);
+    assert.equal(Address.validAddress(ok), true, ok);
   for (const bad of ["", "-oProxyCommand=sh", "10.0.0.5\n/drive:home,/home/u", "<img src=x>", "a b", "a@b", "a/b", "a'b", ".lan"])
-    assert.equal(Api.validAddress(bad), false, JSON.stringify(bad));
+    assert.equal(Address.validAddress(bad), false, JSON.stringify(bad));
 });
 
 test("ipLiteral: in-range IPv4 and IPv6 only", () => {
-  assert.equal(Api.ipLiteral("192.168.1.9"), true);
-  assert.equal(Api.ipLiteral("fd00::12"), true);
-  assert.equal(Api.ipLiteral("999.1.1.1"), false);
-  assert.equal(Api.ipLiteral("pve01.lan"), false);
+  assert.equal(Address.ipLiteral("192.168.1.9"), true);
+  assert.equal(Address.ipLiteral("fd00::12"), true);
+  assert.equal(Address.ipLiteral("999.1.1.1"), false);
+  assert.equal(Address.ipLiteral("pve01.lan"), false);
 });
 
 const agent = (...ips) => ({ result: [
@@ -72,94 +81,94 @@ const agent = (...ips) => ({ result: [
 ] });
 
 test("agent address: first routable IP literal; loopback, link-local and junk skipped", () => {
-  assert.equal(Api.readAgentAddress(agent("169.254.1.1", "fe80::1", "10.0.0.8")), "10.0.0.8");
-  assert.equal(Api.readAgentAddress(agent("10.0.0.7\n/drive:home,/home/u", "10.0.0.9")), "10.0.0.9");
-  assert.equal(Api.readAgentAddress(agent("-oProxyCommand=x", "<b>x</b>")), "");
-  assert.equal(Api.readAgentAddress(null), "");
+  assert.equal(GuestConfig.readAgentAddress(agent("169.254.1.1", "fe80::1", "10.0.0.8")), "10.0.0.8");
+  assert.equal(GuestConfig.readAgentAddress(agent("10.0.0.7\n/drive:home,/home/u", "10.0.0.9")), "10.0.0.9");
+  assert.equal(GuestConfig.readAgentAddress(agent("-oProxyCommand=x", "<b>x</b>")), "");
+  assert.equal(GuestConfig.readAgentAddress(null), "");
 });
 
 test("resolveAddress: override, config, agent, stored, then the name; invalid sources skipped", () => {
   const g = { vmid: 101, name: "win11" };
   const cfg = { address: "10.0.0.2" };
-  assert.deepEqual(plain(Api.resolveAddress(g, cfg, "10.0.0.3", { 101: "10.0.0.1" }, {})), { address: "10.0.0.1", known: true });
-  assert.deepEqual(plain(Api.resolveAddress(g, cfg, "10.0.0.3", {}, {})), { address: "10.0.0.2", known: true });
-  assert.deepEqual(plain(Api.resolveAddress(g, null, "10.0.0.3", {}, { 101: "10.0.0.4" })), { address: "10.0.0.3", known: true });
-  assert.deepEqual(plain(Api.resolveAddress(g, null, "", null, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true });
-  assert.deepEqual(plain(Api.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { 101: "-o" })), { address: "win11", known: false });
+  assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", { 101: "10.0.0.1" }, {})), { address: "10.0.0.1", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", {}, {})), { address: "10.0.0.2", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "10.0.0.3", {}, { 101: "10.0.0.4" })), { address: "10.0.0.3", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "", null, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { 101: "-o" })), { address: "win11", known: false });
 });
 
 test("URLs: node names are encoded, deep links point at the right guest", () => {
-  assert.equal(Api.nodeStatusUrl("pve", "a/b"), "https://pve:8006/api2/json/nodes/a%2Fb/status");
-  assert.equal(Api.guestStatusUrl("pve", "n1", "qemu", 101), "https://pve:8006/api2/json/nodes/n1/qemu/101/status/current");
-  assert.equal(Api.webUiGuestUrl("pve", "lxc", 102), "https://pve:8006/#v1:0:=lxc%2F102");
+  assert.equal(NodePage.nodeStatusUrl("pve", "a/b"), "https://pve:8006/api2/json/nodes/a%2Fb/status");
+  assert.equal(GuestConfig.guestStatusUrl("pve", "n1", "qemu", 101), "https://pve:8006/api2/json/nodes/n1/qemu/101/status/current");
+  assert.equal(Web.webUiGuestUrl("pve", "lxc", 102), "https://pve:8006/#v1:0:=lxc%2F102");
 });
 
 test("web pages: host:port is a destination, other schemes are refused", () => {
-  assert.equal(Api.normalizeWebUrl("nas.lan:5000"), "https://nas.lan:5000");
-  assert.equal(Api.normalizeWebUrl("http://router.lan"), "http://router.lan");
-  assert.equal(Api.normalizeWebUrl("javascript:alert(1)"), "");
-  assert.equal(Api.normalizeWebUrl("file:///etc/passwd"), "");
-  assert.equal(Api.normalizeWebUrl("-"), "");
-  assert.equal(Api.guestWebUrl("pve", { type: "qemu", vmid: 5 }, ""), "https://pve:8006/#v1:0:=qemu%2F5");
+  assert.equal(Web.normalizeWebUrl("nas.lan:5000"), "https://nas.lan:5000");
+  assert.equal(Web.normalizeWebUrl("http://router.lan"), "http://router.lan");
+  assert.equal(Web.normalizeWebUrl("javascript:alert(1)"), "");
+  assert.equal(Web.normalizeWebUrl("file:///etc/passwd"), "");
+  assert.equal(Web.normalizeWebUrl("-"), "");
+  assert.equal(Web.guestWebUrl("pve", { type: "qemu", vmid: 5 }, ""), "https://pve:8006/#v1:0:=qemu%2F5");
 });
 
 test("curl config: HTTPS only, always verified, values quoted", () => {
-  const cfg = Api.curlConfig('u@pam!t=1"x', 'https://pve:8006/a"\nb', { caCert: "/ca dir/c\"a.pem" });
+  const cfg = Transport.curlConfig('u@pam!t=1"x', 'https://pve:8006/a"\nb', { caCert: "/ca dir/c\"a.pem" });
   assert.match(cfg, /^proto = "=https"$/m);
   assert.doesNotMatch(cfg, /insecure/);
   assert.match(cfg, /^cacert = "\/ca dir\/c\\"a\.pem"$/m);
   assert.match(cfg, /^header = "Authorization: PVEAPIToken=u@pam!t=1\\"x"$/m);
   // The line break in the URL is dropped, so it cannot start an option of its own.
   assert.match(cfg, /^url = "https:\/\/pve:8006\/a\\"b"$/m);
-  assert.doesNotMatch(Api.curlConfig("t", "https://x", {}), /^cacert/m);
+  assert.doesNotMatch(Transport.curlConfig("t", "https://x", {}), /^cacert/m);
 });
 
 test("curl command: -q comes first, so ~/.curlrc is never read", () => {
-  const [shell, flag, script] = Api.curlGet();
+  const [shell, flag, script] = Transport.curlGet();
   assert.equal(shell, "bash");
   assert.equal(flag, "-c");
   assert.match(script, /^set -o pipefail; curl -q -K - \| head -c \d+$/);
 });
 
 test("responses: data, auth failures, errors and garbage all come back in one shape", () => {
-  assert.deepEqual(plain(Api.parseResponse('{"data":[1]}\n200')), { ok: true, auth: false, status: 200, data: [1], error: "" });
-  assert.equal(Api.parseResponse("\n401").auth, true);
-  assert.match(Api.parseResponse("\n403").error, /permission/);
-  assert.equal(Api.parseResponse('{"errors":{"vmid":"bad"}}\n400').error, "vmid: bad");
-  assert.equal(Api.parseResponse("<html>\n502").error, "HTTP 502");
-  assert.equal(Api.parseResponse("not json").error, "unparseable response");
+  assert.deepEqual(plain(Transport.parseResponse('{"data":[1]}\n200')), { ok: true, auth: false, status: 200, data: [1], error: "" });
+  assert.equal(Transport.parseResponse("\n401").auth, true);
+  assert.match(Transport.parseResponse("\n403").error, /permission/);
+  assert.equal(Transport.parseResponse('{"errors":{"vmid":"bad"}}\n400').error, "vmid: bad");
+  assert.equal(Transport.parseResponse("<html>\n502").error, "HTTP 502");
+  assert.equal(Transport.parseResponse("not json").error, "unparseable response");
 });
 
 test("config: Windows only for w* QEMU ostypes; a container's static address", () => {
-  assert.equal(Api.readConfig("qemu", { ostype: "win11" }).windows, true);
-  assert.equal(Api.readConfig("qemu", { ostype: "l26" }).windows, false);
-  assert.equal(Api.readConfig("lxc", { ostype: "win11" }).windows, false);
-  assert.equal(Api.readConfig("lxc", { net0: "name=eth0,bridge=vmbr0,ip=10.0.0.20/24,gw=10.0.0.1" }).address, "10.0.0.20");
-  assert.equal(Api.readConfig("lxc", { net0: "name=eth0,ip=dhcp" }).address, "");
-  assert.equal(Api.readConfig("qemu", { agent: "enabled=1,fstrim_cloned_disks=1" }).agent, true);
-  assert.equal(Api.osLabel("qemu", "win10"), "Windows 10");
-  assert.equal(Api.osLabel("lxc", "debian"), "Debian");
+  assert.equal(GuestConfig.readConfig("qemu", { ostype: "win11" }).windows, true);
+  assert.equal(GuestConfig.readConfig("qemu", { ostype: "l26" }).windows, false);
+  assert.equal(GuestConfig.readConfig("lxc", { ostype: "win11" }).windows, false);
+  assert.equal(GuestConfig.readConfig("lxc", { net0: "name=eth0,bridge=vmbr0,ip=10.0.0.20/24,gw=10.0.0.1" }).address, "10.0.0.20");
+  assert.equal(GuestConfig.readConfig("lxc", { net0: "name=eth0,ip=dhcp" }).address, "");
+  assert.equal(GuestConfig.readConfig("qemu", { agent: "enabled=1,fstrim_cloned_disks=1" }).agent, true);
+  assert.equal(GuestConfig.osLabel("qemu", "win10"), "Windows 10");
+  assert.equal(GuestConfig.osLabel("lxc", "debian"), "Debian");
 });
 
 test("address store: vmid = address lines, comments and junk ignored", () => {
-  assert.deepEqual(plain(Api.parseAddressStore("# x\n101 = 10.0.0.5\nnot a line\n102=host.lan\n")), { 101: "10.0.0.5", 102: "host.lan" });
+  assert.deepEqual(plain(Console.parseAddressStore("# x\n101 = 10.0.0.5\nnot a line\n102=host.lan\n")), { 101: "10.0.0.5", 102: "host.lan" });
 });
 
 test("command templates: each value quoted for where it sits, unknown placeholders kept", () => {
-  const out = Api.renderCommand("ssh {guestUser}@{address} {nope} \"{name}\" 'pct enter {vmid}'",
+  const out = Console.renderCommand("ssh {guestUser}@{address} {nope} \"{name}\" 'pct enter {vmid}'",
     { guestUser: "ro'ot", address: "10.0.0.5", name: "win11", vmid: 101 });
   assert.equal(out.error, "");
   assert.equal(out.script, "ssh 'ro'\\''ot'@'10.0.0.5' {nope} \"win11\" 'pct enter 101'");
-  assert.equal(Api.renderCommand("x {rdpUser}", {}).script, "x ''");
-  assert.notEqual(Api.renderCommand("x {name}", { name: "; rm -rf ~" }).error, "");
-  assert.equal(Api.shellQuote("it's"), "'it'\\''s'");
+  assert.equal(Console.renderCommand("x {rdpUser}", {}).script, "x ''");
+  assert.notEqual(Console.renderCommand("x {name}", { name: "; rm -rf ~" }).error, "");
+  assert.equal(Console.shellQuote("it's"), "'it'\\''s'");
 });
 
 test("local files: one stat for all of them, parsed by path; FIFOs and garbage are not regular files", () => {
-  const cmd = plain(Api.statCommand(["/a b/token", "-odd"]));
+  const cmd = plain(Files.statCommand(["/a b/token", "-odd"]));
   assert.deepEqual(cmd.slice(0, 4), ["env", "LC_ALL=C", "stat", "-L"], "%F is translated, so stat runs in the C locale");
   assert.deepEqual(cmd.slice(-3), ["--", "/a b/token", "-odd"], "paths after --");
-  const parsed = Api.parseFileStat([
+  const parsed = Files.parseFileStat([
     "/a b/token\u001fregular file\u001f120\u001f1796.5\u001f77\u001f600",
     "/x/ca\u001fregular empty file\u001f0\u001f1.0\u001f8\u001f644",
     "/x/fifo\u001ffifo\u001f0\u001f1.0\u001f9\u001f644",
@@ -176,12 +185,12 @@ test("local files: a real stat reads a regular file as one under a translated lo
   const dir = mkdtempSync(join(tmpdir(), "omaprox-locale-"));
   const file = join(dir, "token");
   writeFileSync(file, "host = pve\n");
-  const cmd = Api.statCommand([file]);
+  const cmd = Files.statCommand([file]);
   // A system without the locale falls back to C and passes either way; one with
   // it (fr_FR prints "fichier" for %F) is the case this guards.
   const env = { ...process.env, LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8" };
   const out = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", env });
-  assert.equal(Api.parseFileStat(out.stdout)[file]?.regular, true);
+  assert.equal(Files.parseFileStat(out.stdout)[file]?.regular, true);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -210,10 +219,10 @@ test("local files: a translated system still has its files read as files", (t) =
     t.skip("no translated coreutils catalogue on this machine");
     return;
   }
-  const cmd = Api.statCommand([file]);
+  const cmd = Files.statCommand([file]);
   const out = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", env: found.env });
   rmSync(dir, { recursive: true, force: true });
-  assert.equal(Api.parseFileStat(out.stdout)[file]?.regular, true,
+  assert.equal(Files.parseFileStat(out.stdout)[file]?.regular, true,
     "stat called a regular file " + JSON.stringify(found.word) + " and the plugin did not recognise it");
 });
 
@@ -222,8 +231,8 @@ test("local files: a real stat notices a rewrite by rename, and reads stop at th
   const file = join(dir, "store");
   writeFileSync(file, "101 = 10.0.0.5\n");
   const stat = () => {
-    const cmd = Api.statCommand([file, join(dir, "missing")]);
-    return Api.parseFileStat(spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8" }).stdout);
+    const cmd = Files.statCommand([file, join(dir, "missing")]);
+    return Files.parseFileStat(spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8" }).stdout);
   };
   const first = stat();
   assert.equal(first[join(dir, "missing")], undefined, "a missing file has no entry");
@@ -231,130 +240,130 @@ test("local files: a real stat notices a rewrite by rename, and reads stop at th
   renameSync(join(dir, "store.new"), file);
   assert.notEqual(stat()[file].signature, first[file].signature, "same size, new inode");
   writeFileSync(file, "x".repeat(10000));
-  const read = Api.boundedRead(file, 4096);
+  const read = Files.boundedRead(file, 4096);
   const out = spawnSync(read[0], read.slice(1), { encoding: "utf8" });
   assert.equal(out.stdout.length, 4097, "max + 1 bytes, so over the cap shows");
-  assert.equal(Api.utf8Length("é"), 2);
+  assert.equal(Files.utf8Length("é"), 2);
   rmSync(dir, { recursive: true, force: true });
 });
 
 test("permissions: the guest's own entry is authoritative, even when empty", () => {
   const perms = { "/vms": { "VM.PowerMgmt": 1 }, "/vms/101": { "VM.PowerMgmt": 0 }, "/vms/102": {} };
-  assert.equal(Api.hasPrivilege(perms, 101, "", "VM.PowerMgmt"), true, "held at its own path, propagate bit aside");
-  assert.equal(Api.hasPrivilege(perms, 102, "", "VM.PowerMgmt"), false, "an empty own entry means none (NoAccess)");
-  assert.equal(Api.hasPrivilege(perms, 103, "", "VM.PowerMgmt"), true, "inherited from /vms");
+  assert.equal(Permissions.hasPrivilege(perms, 101, "", "VM.PowerMgmt"), true, "held at its own path, propagate bit aside");
+  assert.equal(Permissions.hasPrivilege(perms, 102, "", "VM.PowerMgmt"), false, "an empty own entry means none (NoAccess)");
+  assert.equal(Permissions.hasPrivilege(perms, 103, "", "VM.PowerMgmt"), true, "inherited from /vms");
 });
 
 test("permissions: only propagating entries above the guest count", () => {
-  assert.equal(Api.hasPrivilege({ "/vms": { "VM.PowerMgmt": 0 } }, 5, "", "VM.PowerMgmt"), false);
-  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), true);
-  assert.equal(Api.hasPrivilege({ "/": { "VM.PowerMgmt": true } }, 5, "", "VM.PowerMgmt"), true);
-  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "lab", "VM.PowerMgmt"), true);
-  assert.equal(Api.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), false, "not in the pool");
-  assert.equal(Api.hasPrivilege({ "/vms": { "VM.Audit": 1 } }, 5, "", "VM.PowerMgmt"), false, "PVEAuditor alone");
-  assert.equal(Api.hasPrivilege(null, 5, "", "VM.PowerMgmt"), false);
+  assert.equal(Permissions.hasPrivilege({ "/vms": { "VM.PowerMgmt": 0 } }, 5, "", "VM.PowerMgmt"), false);
+  assert.equal(Permissions.hasPrivilege({ "/": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Permissions.hasPrivilege({ "/": { "VM.PowerMgmt": true } }, 5, "", "VM.PowerMgmt"), true);
+  assert.equal(Permissions.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "lab", "VM.PowerMgmt"), true);
+  assert.equal(Permissions.hasPrivilege({ "/pool/lab": { "VM.PowerMgmt": 1 } }, 5, "", "VM.PowerMgmt"), false, "not in the pool");
+  assert.equal(Permissions.hasPrivilege({ "/vms": { "VM.Audit": 1 } }, 5, "", "VM.PowerMgmt"), false, "PVEAuditor alone");
+  assert.equal(Permissions.hasPrivilege(null, 5, "", "VM.PowerMgmt"), false);
 });
 
 test("permissions: one guest's exact answer, as Proxmox works it out", () => {
-  assert.equal(Api.permissionsUrl("pve", Api.guestPath(100)), "https://pve:8006/api2/json/access/permissions?path=%2Fvms%2F100");
+  assert.equal(Permissions.permissionsUrl("pve", Permissions.guestPath(100)), "https://pve:8006/api2/json/access/permissions?path=%2Fvms%2F100");
   // The number is the propagate flag: 0 still means the privilege is held.
-  assert.equal(Api.holdsAt({ "/vms/100": { "VM.PowerMgmt": 0 } }, Api.guestPath(100), "VM.PowerMgmt"), true);
+  assert.equal(Permissions.holdsAt({ "/vms/100": { "VM.PowerMgmt": 0 } }, Permissions.guestPath(100), "VM.PowerMgmt"), true);
   // What a PVEAuditor token gets back, measured.
   const auditor = { "/vms/100": { "VM.Audit": 1, "Sys.Audit": 1, "Datastore.Audit": 1 } };
-  assert.equal(Api.holdsAt(auditor, Api.guestPath(100), "VM.PowerMgmt"), false);
+  assert.equal(Permissions.holdsAt(auditor, Permissions.guestPath(100), "VM.PowerMgmt"), false);
   // NoAccess on the guest: Proxmox leaves the path out. The list can only
   // guess from /vms; the exact answer is a plain no.
-  assert.equal(Api.hasPrivilege({ "/vms": { "VM.PowerMgmt": 1 } }, 100, "", "VM.PowerMgmt"), true);
-  assert.equal(Api.holdsAt({}, Api.guestPath(100), "VM.PowerMgmt"), false);
-  assert.equal(Api.holdsAt({ "/vms/101": { "VM.PowerMgmt": 1 } }, Api.guestPath(100), "VM.PowerMgmt"), false, "another guest");
+  assert.equal(Permissions.hasPrivilege({ "/vms": { "VM.PowerMgmt": 1 } }, 100, "", "VM.PowerMgmt"), true);
+  assert.equal(Permissions.holdsAt({}, Permissions.guestPath(100), "VM.PowerMgmt"), false);
+  assert.equal(Permissions.holdsAt({ "/vms/101": { "VM.PowerMgmt": 1 } }, Permissions.guestPath(100), "VM.PowerMgmt"), false, "another guest");
   for (const bad of [null, undefined, [], "x", { "/vms/100": "VM.PowerMgmt" }, { "/vms/100": null }])
-    assert.equal(Api.holdsAt(bad, Api.guestPath(100), "VM.PowerMgmt"), false, JSON.stringify(bad));
-  assert.equal(Api.holdsAt({ "/vms/100": { toString: 1 } }, Api.guestPath(100), "constructor"), false);
+    assert.equal(Permissions.holdsAt(bad, Permissions.guestPath(100), "VM.PowerMgmt"), false, JSON.stringify(bad));
+  assert.equal(Permissions.holdsAt({ "/vms/100": { toString: 1 } }, Permissions.guestPath(100), "constructor"), false);
 });
 
 test("permissions: a node's power is a privilege of its own, on its own path", () => {
-  assert.equal(Api.permissionsUrl("pve", Api.nodePath("pve")),
+  assert.equal(Permissions.permissionsUrl("pve", Permissions.nodePath("pve")),
     "https://pve:8006/api2/json/access/permissions?path=%2Fnodes%2Fpve");
   const host = { "/nodes/pve": { "Sys.Audit": 1, "Sys.PowerMgmt": 1 } };
-  assert.equal(Api.holdsAt(host, Api.nodePath("pve"), "Sys.PowerMgmt"), true);
-  assert.equal(Api.holdsAt(host, Api.nodePath("pve2"), "Sys.PowerMgmt"), false, "another node");
+  assert.equal(Permissions.holdsAt(host, Permissions.nodePath("pve"), "Sys.PowerMgmt"), true);
+  assert.equal(Permissions.holdsAt(host, Permissions.nodePath("pve2"), "Sys.PowerMgmt"), false, "another node");
   // What a token that may power every guest gets back about the node.
-  assert.equal(Api.holdsAt({ "/nodes/pve": { "Sys.Audit": 1 } }, Api.nodePath("pve"), "Sys.PowerMgmt"), false);
+  assert.equal(Permissions.holdsAt({ "/nodes/pve": { "Sys.Audit": 1 } }, Permissions.nodePath("pve"), "Sys.PowerMgmt"), false);
 });
 
 test("node power: two commands, two fixed bodies, and only on a plain node name", () => {
-  assert.equal(Api.nodePowerUrl("pve.lan", "pve", "reboot"), "https://pve.lan:8006/api2/json/nodes/pve/status");
-  assert.equal(Api.nodePowerBody("reboot"), "command=reboot");
-  assert.equal(Api.nodePowerBody("shutdown"), "command=shutdown");
+  assert.equal(Power.nodePowerUrl("pve.lan", "pve", "reboot"), "https://pve.lan:8006/api2/json/nodes/pve/status");
+  assert.equal(Power.nodePowerBody("reboot"), "command=reboot");
+  assert.equal(Power.nodePowerBody("shutdown"), "command=shutdown");
   for (const bad of ["start", "suspend", "stopall", "reboot&x=1", "constructor", "__proto__", ""]) {
-    assert.equal(Api.nodePowerBody(bad), "", bad);
-    assert.equal(Api.nodePowerUrl("pve.lan", "pve", bad), "", bad);
+    assert.equal(Power.nodePowerBody(bad), "", bad);
+    assert.equal(Power.nodePowerUrl("pve.lan", "pve", bad), "", bad);
   }
   for (const node of ["..", "a/b", "-x", "pve x", ""])
-    assert.equal(Api.nodePowerUrl("pve.lan", node, "reboot"), "", JSON.stringify(node));
-  assert.match(Api.curlConfig("t", "https://pve/x", { method: "POST", body: Api.nodePowerBody("reboot") }),
+    assert.equal(Power.nodePowerUrl("pve.lan", node, "reboot"), "", JSON.stringify(node));
+  assert.match(Transport.curlConfig("t", "https://pve/x", { method: "POST", body: Power.nodePowerBody("reboot") }),
     /^data = "command=reboot"$/m);
 });
 
 test("power URLs: only known actions on plain guests become URLs", () => {
-  assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
-  assert.equal(Api.powerUrl("pve", "n_1.lan", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n_1.lan/lxc/105/status/shutdown");
+  assert.equal(Power.powerUrl("pve", "n1", "qemu", 202, "start"), "https://pve:8006/api2/json/nodes/n1/qemu/202/status/start");
+  assert.equal(Power.powerUrl("pve", "n_1.lan", "lxc", "105", "shutdown"), "https://pve:8006/api2/json/nodes/n_1.lan/lxc/105/status/shutdown");
   // A node that is not a plain name gets no URL at all, encoded or not.
-  assert.equal(Api.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "");
+  assert.equal(Power.powerUrl("pve", "n 1", "lxc", "105", "shutdown"), "");
   for (const bad of ["delete", "stop", "constructor", "__proto__", "start/../../x", ""])
-    assert.equal(Api.powerUrl("pve", "n1", "qemu", 202, bad), "", bad);
-  assert.equal(Api.powerUrl("pve", "n1", "storage", 202, "start"), "");
-  assert.equal(Api.powerUrl("pve", "n1", "qemu", "202/../1", "start"), "");
-  assert.equal(Api.permissionsUrl("pve"), "https://pve:8006/api2/json/access/permissions");
-  assert.equal(Api.taskStatusUrl("pve", "n1", "UPID:n1:0001:qmstart:202:root@pam!t:"),
+    assert.equal(Power.powerUrl("pve", "n1", "qemu", 202, bad), "", bad);
+  assert.equal(Power.powerUrl("pve", "n1", "storage", 202, "start"), "");
+  assert.equal(Power.powerUrl("pve", "n1", "qemu", "202/../1", "start"), "");
+  assert.equal(Permissions.permissionsUrl("pve"), "https://pve:8006/api2/json/access/permissions");
+  assert.equal(Power.taskStatusUrl("pve", "n1", "UPID:n1:0001:qmstart:202:root@pam!t:"),
     "https://pve:8006/api2/json/nodes/n1/tasks/UPID%3An1%3A0001%3Aqmstart%3A202%3Aroot%40pam!t%3A/status");
 });
 
 test("curl config: a POST has an empty body; a GET has no method line", () => {
-  const post = Api.curlConfig("t", "https://pve/x", { method: "POST" });
+  const post = Transport.curlConfig("t", "https://pve/x", { method: "POST" });
   assert.match(post, /^request = "POST"$/m);
   assert.match(post, /^data = ""$/m);
   assert.match(post, /^proto = "=https"$/m);
-  assert.doesNotMatch(Api.curlConfig("t", "https://pve/x", {}), /^(request|data) =/m);
+  assert.doesNotMatch(Transport.curlConfig("t", "https://pve/x", {}), /^(request|data) =/m);
 });
 
 test("power: a task id is followed only if it is a UPID for the node the action went to", () => {
   const ok = "UPID:pve:00253A31:0B8AD0A6:66C4F1F3:qmstart:100:root@pam!omaprox:";
-  assert.equal(Api.validUpid(ok, "pve"), true);
-  assert.equal(Api.validUpid(ok, "pve2"), false, "another node's task");
+  assert.equal(Power.validUpid(ok, "pve"), true);
+  assert.equal(Power.validUpid(ok, "pve2"), false, "another node's task");
   for (const bad of ["", null, 42, "UPID:pve:1:2:3:qmstart:100:root@pam", "UPID:pve:00:00:00:qm/start:100:root@pam:",
     "UPID:pve:00:00:00:qmstart:../..:root@pam:", "UPID:pve:zz:00:00:qmstart:100:root@pam:", "x".repeat(300),
     "UPID:pve:00:00:00:qmstart:100:root@pam:extra:", "UPID:pve:00:00:00:qmstart:100:root pam:"]) {
-    assert.equal(Api.validUpid(bad, "pve"), false, JSON.stringify(bad));
+    assert.equal(Power.validUpid(bad, "pve"), false, JSON.stringify(bad));
   }
-  assert.equal(Api.validUpid(ok.replace(":pve:", ":..:"), ".."), false, "the node itself must be a plain name");
+  assert.equal(Power.validUpid(ok.replace(":pve:", ":..:"), ".."), false, "the node itself must be a plain name");
 });
 
 test("power: a node that is not a plain name gets no URL", () => {
-  assert.notEqual(Api.powerUrl("pve.lan", "pve", "qemu", 101, "start"), "");
+  assert.notEqual(Power.powerUrl("pve.lan", "pve", "qemu", 101, "start"), "");
   for (const node of ["..", ".", "a/b", "pve%2f..", "-x", "pve x", ""]) {
-    assert.equal(Api.powerUrl("pve.lan", node, "qemu", 101, "start"), "", JSON.stringify(node));
+    assert.equal(Power.powerUrl("pve.lan", node, "qemu", 101, "start"), "", JSON.stringify(node));
   }
 });
 
 test("wake: the address comes from the answering node's own field, and only an address does", () => {
-  assert.equal(Api.hostName("https://pve.lan:8006/"), "pve.lan");
-  assert.equal(Api.hostName("192.168.1.9"), "192.168.1.9");
-  assert.equal(Api.nodeWakeUrl("pve", "n1"), "https://pve:8006/api2/json/nodes/n1/config?property=wakeonlan");
-  assert.equal(Api.nodeWakeUrl("pve", ".."), "");
-  assert.equal(Api.answeringNode([{ type: "cluster", name: "lab" }, { type: "node", name: "a", local: 0 },
+  assert.equal(Address.hostName("https://pve.lan:8006/"), "pve.lan");
+  assert.equal(Address.hostName("192.168.1.9"), "192.168.1.9");
+  assert.equal(Wake.nodeWakeUrl("pve", "n1"), "https://pve:8006/api2/json/nodes/n1/config?property=wakeonlan");
+  assert.equal(Wake.nodeWakeUrl("pve", ".."), "");
+  assert.equal(Wake.answeringNode([{ type: "cluster", name: "lab" }, { type: "node", name: "a", local: 0 },
     { type: "node", name: "b", local: 1 }]), "b");
   for (const bad of [null, {}, [], [null], [{ type: "node", name: "../x", local: 1 }]])
-    assert.equal(Api.answeringNode(bad), "", JSON.stringify(bad));
+    assert.equal(Wake.answeringNode(bad), "", JSON.stringify(bad));
   const mac = "a1:b2:c3:00:00:01";
-  assert.equal(Api.wakeAddress({ wakeonlan: "A1:B2:C3:00:00:01" }), mac);
-  assert.equal(Api.wakeAddress({ wakeonlan: "bind-interface=vmbr0,mac=" + mac + ",broadcast-address=10.0.0.255" }), mac);
+  assert.equal(Wake.wakeAddress({ wakeonlan: "A1:B2:C3:00:00:01" }), mac);
+  assert.equal(Wake.wakeAddress({ wakeonlan: "bind-interface=vmbr0,mac=" + mac + ",broadcast-address=10.0.0.255" }), mac);
   for (const bad of [null, {}, { wakeonlan: "" }, { wakeonlan: "$(id)" }, { wakeonlan: mac + ":02" }, { wakeonlan: mac + "\nx" }])
-    assert.equal(Api.wakeAddress(bad), "", JSON.stringify(bad));
+    assert.equal(Wake.wakeAddress(bad), "", JSON.stringify(bad));
 });
 
 test("wake: the store reads back what the helper writes, and skips what is not that", () => {
-  const store = Api.parseWakeStore("# note\npve.lan = A1:B2:C3:00:00:01 pve\n10.0.0.9 = nonsense pve\n10.0.0.8 = a1:b2:c3:00:00:02 a/b\n");
+  const store = Wake.parseWakeStore("# note\npve.lan = A1:B2:C3:00:00:01 pve\n10.0.0.9 = nonsense pve\n10.0.0.8 = a1:b2:c3:00:00:02 a/b\n");
   assert.deepEqual(plain(store), { "pve.lan": { mac: "a1:b2:c3:00:00:01", name: "pve" } });
   assert.equal(store["constructor"], undefined);
 });
