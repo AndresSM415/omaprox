@@ -77,12 +77,34 @@ document.addEventListener("click", (event) => {
 const ghost = $(".ghost"), GONE = Symbol("someone took over");
 let turn = 0, driven = false, now = "";
 
+// What the ghost is on: an element, or the guest's row it is in, and where from
+// its corner. The list moves under it, when an alert comes or goes above, and
+// rows are drawn anew, so it is held to the row and not to a place on the page.
+let aim = null;
+// Without the section's title, which goes to whichever row is first.
+const body = (key) => Panel.rowElement(key)?.querySelector(".in");
+function follow() {
+  if (!aim) return;
+  const base = aim.key ? body(aim.key) : aim.el.isConnected ? aim.el : null;
+  if (base) {
+    const r = base.getBoundingClientRect(), place = `translate(${Math.round(r.left + aim.x)}px, ${Math.round(r.top + aim.y)}px)`;
+    if (place !== aim.place) ghost.style.transform = aim.place = place;
+  }
+  requestAnimationFrame(follow);
+}
+function hold(el, x, y) {
+  const idle = !aim, key = el.closest("[data-row]")?.dataset.row, r = el.getBoundingClientRect(), base = (key && body(key) || el).getBoundingClientRect();
+  aim = { el, key, x: r.left - base.left + r.width * x, y: r.top - base.top + r.height * y, place: "" };
+  if (idle) follow();
+}
+function letGo() { aim = null; ghost.classList.remove("on"); }
+
 /** Someone reached for it: the page lets go at once. */
 function take() {
   if (!driven) document.documentElement.classList.add("driven");
   driven = true;
   turn++;
-  ghost.classList.remove("on");
+  letGo();
 }
 
 /** The steps a section can take. Each gives up when it is no longer its turn. */
@@ -94,13 +116,12 @@ function hands(mine) {
     check();
     if (!el) return;
     Panel.reveal(el);
-    const r = el.getBoundingClientRect();
-    ghost.style.transform = `translate(${r.left + r.width * x}px, ${r.top + r.height * y}px)`;
+    hold(el, x, y);
     if (!still) ghost.classList.add("on");
     await wait(720);
   }
   const press = async () => { ghost.classList.add("press"); await wait(170); ghost.classList.remove("press"); };
-  const row = (key) => Panel.rowElement(key)?.querySelector(".in");
+  const row = body;
   return {
     wait, say, to, press,
     async over(key) { say(""); await to(row(key)); Panel.point(key); await wait(260); },
@@ -194,7 +215,7 @@ const ACTS = {
   },
   async news(h) {
     await h.list();
-    ghost.classList.remove("on");
+    letGo();
     Fake.setPower("lxc/105", true);
     Service.refresh();
     Panel.setOpen(false);
@@ -231,11 +252,14 @@ function act(name) {
   Desk.closeWindow();
   if (name !== "alerts") Fake.squeeze("lxc/105", 0);
   if (name !== "news") Fake.setPower("lxc/105", true);
+  // At once, or the list would move when it next looks, under a cursor that is
+  // already on its way to a row.
+  Service.refresh();
   // Someone who took over keeps the panel at the top, and gets a section's
   // example when they scroll to one.
-  if (name === "tour" && (driven || still)) { turn++; ghost.classList.remove("on"); if (!S.open) Panel.setOpen(true); return; }
+  if (name === "tour" && (driven || still)) { turn++; letGo(); if (!S.open) Panel.setOpen(true); return; }
   const mine = ++turn;
-  ACTS[name](hands(mine)).then(() => ghost.classList.remove("on"), (why) => { if (why !== GONE) throw why; });
+  ACTS[name](hands(mine)).then(letGo, (why) => { if (why !== GONE) throw why; });
 }
 
 const watch = new IntersectionObserver((seen) => { for (const s of seen) if (s.isIntersecting) act(s.target.dataset.beat); },

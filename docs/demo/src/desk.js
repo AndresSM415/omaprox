@@ -1,4 +1,6 @@
 // What else is on the desktop: the windows a session opens, and the messages.
+import { icon } from "./icons.js";
+
 const esc = (text) => String(text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 let windows, toasts, open = null;
 
@@ -36,7 +38,7 @@ export function openWindow({ kind, title, name, command }) {
   const el = document.createElement("section");
   el.className = "win " + kind;
   el.setAttribute("aria-label", title);
-  el.innerHTML = `<div class="head"><span>${esc(title)}</span><button aria-label="Close">\uf00d</button></div>`
+  el.innerHTML = `<div class="head"><span>${esc(title)}</span><button aria-label="Close">${icon("\uf00d")}</button></div>`
     + (kind === "ssh" ? '<div class="body"><div class="typing"><b></b><span></span><i class="caret"></i></div></div>'
       : `<div class="screen"><div class="note"><b>${esc(name)}</b><span>Remote desktop, signed in with the password from your keyring</span></div><div class="task"><i></i><i></i><i></i><span></span></div></div>`);
   el.querySelector("button").onclick = closeWindow;
@@ -85,7 +87,7 @@ export const typeText = (text) => { if (open && open.ready) { open.text = text; 
 export function toast({ headline, body }, onClick) {
   const el = document.createElement("button");
   el.className = "toast";
-  el.innerHTML = `<i>\uf233</i><span><b>${esc(headline)}</b><small>${esc(body)}</small></span>`;
+  el.innerHTML = `${icon("\uf233")}<span><b>${esc(headline)}</b><small>${esc(body)}</small></span>`;
   const away = () => { el.classList.remove("in"); setTimeout(() => el.remove(), 260); };
   el.onclick = () => { away(); onClick(); };
   toasts.append(el);

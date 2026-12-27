@@ -9,6 +9,7 @@ import * as Settings from "omaprox/settings/settings.mjs";
 import * as Steps from "omaprox/setup/setup.mjs";
 import * as Service from "./service.js";
 import { S } from "./service.js";
+import { icon } from "./icons.js";
 
 const ICON = { terminal: "\uf120", rdp: "\uf108", start: "\uf04b", resume: "\uf04b", shutdown: "\uf011", reboot: "\uf01e", suspend: "\uf04c", yes: "\uf00c", no: "\uf00d" };
 const POWER_KEYS = { start: "s", shutdown: "s", reboot: "R", suspend: "z", resume: "z" };
@@ -170,7 +171,7 @@ export function reveal(el) {
 
 // ------------------------------------------------------------------ drawing
 
-const button = (id, icon, label, extra = "") => `<button class="act" data-act="${id}" title="${esc(label)}" aria-label="${esc(label)}" ${extra}>${icon}</button>`;
+const button = (id, glyph, label, extra = "") => `<button class="act" data-act="${id}" title="${esc(label)}" aria-label="${esc(label)}" ${extra}>${icon(glyph)}</button>`;
 const meter = (key, share, level) => `<span class="meter ${level}"><i data-meter="${esc(key)}" style="--at:${(Math.max(0, Math.min(1, share)) * 100).toFixed(1)}%"></i></span>`;
 
 const DRAW = {
@@ -192,7 +193,7 @@ const DRAW = {
   power(row) {
     const q = S.question && S.question.view !== "list" ? S.question : null;
     if (row.pending) return `<span class="dim">${esc(row.pending)}</span>`;
-    return `<div class="buttons">${row.actions.map((a) => `<button data-act="power:${a.id}" class="${q && q.action === a.id ? "on" : ""}"><i>${ICON[a.id]}</i>${esc(a.label)}</button>`).join("")}</div>`
+    return `<div class="buttons">${row.actions.map((a) => `<button data-act="power:${a.id}" class="${q && q.action === a.id ? "on" : ""}">${icon(ICON[a.id])}${esc(a.label)}</button>`).join("")}</div>`
       + (q ? `<p>${esc(q.ask)}</p><div class="buttons"><button data-act="yes" class="on">${esc(Power.powerWords(q.action).label)}</button><button data-act="no">Cancel</button></div>` : "");
   },
   history: () => charts(),
