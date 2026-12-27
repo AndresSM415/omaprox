@@ -1,10 +1,13 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
+
+// "omaprox/…" is the plugin itself, two folders up: the page runs its modules.
+const plugin = fileURLToPath(new URL("../..", import.meta.url));
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  // Relative base so the built site works from any path (GitHub Pages
-  // subpath, Cloudflare Pages, a plain directory).
+  resolve: { alias: { omaprox: plugin.replace(/\/$/, "") } },
+  server: { fs: { allow: [plugin] } },
+  // Relative, so the built site works from any path.
   base: "./",
+  build: { assetsInlineLimit: 0 },
 });
