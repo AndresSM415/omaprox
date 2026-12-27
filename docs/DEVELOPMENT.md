@@ -159,11 +159,13 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   starts saving it ignores signals and finishes.
 - **A message has to be worth the interruption** (0.4.0). `Notify.compare` only
   compares answers that follow each other, wants two in a row to say a guest is
-  down, and knows what was turned off from here. A host that is silent is only
+  down, and knows what was turned off from here. That explains a stop only
+  until the guest has been seen up again, or one started from here that crashes
+  would go unsaid. A host that is silent is only
   told on its own network (`omaprox-wake --near`), or every laptop that leaves
   home would report one. Names go to `omarchy-notification-send` as arguments,
   behind a word of ours, since its first argument may be an option, and without
-  `<`, `>` and `&`, since Omarchy draws the body as rich text.
+  what markup and links are made of, since Omarchy draws the body as rich text.
 - **Search patterns for pasted text have lengths** (0.4.0). An unbounded
   `[^...]+@` is tried again from every letter of a long word: 16 KB without a
   space held the shell for a third of a second. Time new ones in `qml6`; Node

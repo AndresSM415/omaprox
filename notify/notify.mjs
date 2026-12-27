@@ -9,6 +9,10 @@ export var REPEAT_MS = 600000;
 // And all together no more than this many in that time, whatever a server says.
 export var MAX_MESSAGES = 6;
 
+// How many names are remembered for that. Past it nothing new is told: a server
+// that keeps making up guests is not one to listen to.
+export var MAX_TOLD = 500;
+
 // How long something Omaprox was told to do explains a guest that is off.
 export var EXPECTED_MS = 900000;
 
@@ -30,42 +34,52 @@ export function recent(times, now, keepMs) {
 // that is locked is being backed up, moved or the like, so it is not judged
 // until that is over.
 //
-//   expected   what was turned off or restarted from here, and when, by key
+//   expected   what was turned off or restarted from here, and when, by key. It
+//              explains nothing any more once the guest has come up again since:
+//              it was off before, or its uptime started over.
 /** @param {NotifyState|null} last @param {{guests: Guest[], nodes: PveNode[], storages: Storage[], full: Record<string, boolean>, expected: Record<string, number>, now: number, maxGapMs: number}} seen @returns {{next: NotifyState, news: NewsItem[]}} */
 export function compare(last, seen) {
   var from = last && seen.now - last.at <= seen.maxGapMs ? last : null
   /** @type {NotifyState} */
-  var next = { at: seen.now, up: {}, off: {}, full: {}, told: recent(last ? last.told : {}, seen.now, REPEAT_MS) }
+  var next = { at: seen.now, up: {}, off: {}, back: {}, full: {}, told: recent(last ? last.told : {}, seen.now, REPEAT_MS) }
   /** @type {NewsItem[]} */
   var news = []
   var expected = recent(seen.expected, seen.now, EXPECTED_MS)
+  var remembered = Object.keys(next.told).length
 
   /** @param {string} key @param {() => NewsItem} item */
   function tell(key, item) {
-    if (next.told[key] !== undefined) return
+    if (next.told[key] !== undefined || remembered >= MAX_TOLD) return
+    remembered++
     next.told[key] = seen.now
     news.push(item())
   }
 
   // One thing that is either up or down, and what to say when it went down.
-  /** @param {string} key @param {boolean} isUp @param {boolean} isDown @param {boolean} known @param {() => NewsItem} item */
-  function follow(key, isUp, isDown, known, item) {
-    if (isUp) { next.up[key] = true; return }
+  // `causes` are the keys that explain it: its own, and a guest's host's.
+  /** @param {string} key @param {number} uptime @param {boolean} isUp @param {boolean} isDown @param {string[]} causes @param {() => NewsItem} item */
+  function follow(key, uptime, isUp, isDown, causes, item) {
+    causes = causes.filter(function(c) { return expected[c] !== undefined })
+    var back = from ? from.back[key] : undefined
+    if (isUp && from && (from.up[key] === undefined || uptime + 1 < from.up[key])) back = seen.now
+    if (back !== undefined && causes.length > 0) next.back[key] = back
+    var known = causes.some(function(c) { return !(Number(back) > expected[c]) })
+
+    if (isUp) { next.up[key] = uptime + 1; return }
     if (!from) return
-    if (!isDown) { if (from.up[key] || from.off[key]) next.up[key] = true; return }
+    if (!isDown) { if (from.up[key] || from.off[key]) next.up[key] = from.up[key] || 1; return }
     if (from.off[key]) { if (!known) tell(key, item) }
     else if (from.up[key]) next.off[key] = true
   }
 
   seen.nodes.forEach(function(node) {
     var key = "node/" + node.name
-    follow(key, node.status === "online", node.status === "offline", expected[key] !== undefined,
+    follow(key, node.uptime || 0, node.status === "online", node.status === "offline", [key],
       function() { return { kind: "node", name: node.name, detail: "" } })
   })
   seen.guests.forEach(function(g) {
     if (g.template) return
-    follow(guestKey(g), g.status === RUNNING, g.status === STOPPED && g.lock === "",
-      expected[guestKey(g)] !== undefined || expected["node/" + g.node] !== undefined,
+    follow(guestKey(g), g.uptime || 0, g.status === RUNNING, g.status === STOPPED && g.lock === "", [guestKey(g), "node/" + g.node],
       function() { return { kind: "guest", name: g.name, detail: (g.type === "lxc" ? "Container " : "VM ") + g.vmid + " on " + g.node } })
   })
   seen.storages.forEach(function(s) {
@@ -78,11 +92,12 @@ export function compare(last, seen) {
   return { next: next, news: news }
 }
 
-// A name as it goes into a message. Omarchy draws the body as rich text, and a
-// name comes from the server.
+// A name as it goes into a message. Omarchy draws the body as rich text and makes
+// a link of anything with http:// in it, and a name comes from the server. No
+// name Proxmox accepts has any of these.
 /** @param {string} name @returns {string} */
 function shown(name) {
-  return String(name).replace(/[<>&]/g, "").slice(0, 64)
+  return String(name).replace(/[<>&:\/\\"'`@]/g, "").slice(0, 64)
 }
 
 // The messages for that news, at most one of each kind. Every headline and body

@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 import ".."
+import "../cluster/health.mjs" as Health
 import "history.mjs" as Graphs
 
 // The graphs of a guest or node, and the choice of how far they go back.
@@ -33,6 +34,8 @@ Item {
   }
 
   implicitHeight: body.implicitHeight + Style.spacing.lg
+  // The rest of the page moves with it, its power buttons too.
+  onImplicitHeightChanged: entry.panel.rowsMoved()
 
   Column {
     id: body
@@ -65,9 +68,12 @@ Item {
 
     Item {
       width: parent.width
-      // As high as it is going to be, before there is anything to draw.
-      height: entry.charts.length > 0 ? drawn.implicitHeight : entry.shown || Pve.history.problem !== "" ? nothing.implicitHeight
-        : Graphs.chartCount(Pve.graphs) * Style.space(65)
+      // As high as it is going to be, before there is anything to draw. One that
+      // is off may have nothing: room for that would close under the mouse, and
+      // bring Start to it. If it has something, the page moves away instead.
+      readonly property bool off: !!Pve.selectedGuest && Pve.selectedGuest.status !== "running"
+      height: entry.charts.length > 0 ? drawn.implicitHeight : off || entry.shown || Pve.history.problem !== "" ? nothing.implicitHeight
+        : (Graphs.chartCount(Pve.graphs) - (Pve.selectedGuest && !Health.memoryReported(Pve.selectedGuest) ? 1 : 0)) * (nothing.implicitHeight + Style.space(3 + 40 + 10)) + from.implicitHeight
 
       Text {
         id: nothing

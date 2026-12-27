@@ -42,9 +42,11 @@ interface Storage {
 /** What Notify.compare() remembers from one answer to the next. */
 interface NotifyState {
   at: number
-  /** What was up, and what was seen down once, by key. */
-  up: Record<string, boolean>
+  /** What was up, by its uptime and one, and what was seen down once, by key. */
+  up: Record<string, number>
   off: Record<string, boolean>
+  /** When what was turned off from here was seen up again. */
+  back: Record<string, number>
   /** Storages over their warning. */
   full: Record<string, boolean>
   /** When each was last told. */

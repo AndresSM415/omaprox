@@ -124,9 +124,9 @@ Panel {
   readonly property bool inNode: Pve.selectedNode !== null && filter === ""
 
   // A detail view is a readout, so it has no cursor. Its rows are meters and
-  // facts; the only two that do anything — the web page and the reset under
-  // SESSION — are on `o` and `F`, and are clickable. Moving a highlight over
-  // rows that cannot be activated just invites you to press Enter on a number.
+  // facts, and what can be pressed has buttons and keys of its own. Moving a
+  // highlight over rows that cannot be activated just invites you to press Enter
+  // on a number.
   //
   // The list views keep theirs: there, the cursor picks which guest every
   // action applies to.
@@ -569,6 +569,10 @@ Panel {
     rowsMovedAt = Date.now()
     pointerActive = false
   }
+  // The same for the buttons of a page: not while it is new, or has just moved.
+  function settled() {
+    return Date.now() - Math.max(pageAt, rowsMovedAt) >= settleMs
+  }
   function aimed(index) {
     if (cursorActive && cursorIndex === index && Date.now() - rowsMovedAt >= settleMs) return true
     setCursor(index)
@@ -665,8 +669,7 @@ Panel {
   function setCursor(index) {
     // Hover reaches here from every row. In a readout that would put the
     // highlight back the moment the pointer crossed a meter, undoing the point
-    // of not having one — the action rows under SESSION carry their own
-    // permanent affordance and do not need it.
+    // of not having one.
     if (!cursorMeaningful) return
     cursorActive = true
     cursorIndex = index
@@ -708,6 +711,8 @@ Panel {
       return
     }
     if (row.guestKey === "wake") { Pve.wake.turnOn(); return }
+    // A storage has no page here, only Proxmox's.
+    if (row.vtype === "storage") { openWebUi(); return }
     // From the list, Enter drills into a guest or a node; once inside, it has
     // nowhere left to go and opens the web UI instead.
     if (!inGuest && !inNode && (row.kind === "guest" || row.kind === "node")) {

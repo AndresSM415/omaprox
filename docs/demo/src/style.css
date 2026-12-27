@@ -79,6 +79,9 @@ h2 { font-size: clamp(32px, 3.9vw, 58px); line-height: 1.04; }
 .text .live { font-size: 14px; color: var(--dim); max-width: 36em; }
 .live b { color: var(--soft); }
 .fingers { display: none; }
+/* A window that opens comes over this line on a laptop's screen. */
+.live { transition: opacity 0.2s; }
+@media (max-height: 900px) and (min-width: 761px) { :root:has(.win) .live { opacity: 0; } }
 kbd { font: inherit; font-size: 0.9em; padding: 0 0.45em; border: 1px solid var(--faint); color: var(--soft); }
 .text .fine { font-size: 14px; color: var(--dim); }
 .swatches { margin-top: 28px; max-width: 440px; }

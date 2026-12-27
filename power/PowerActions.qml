@@ -73,8 +73,8 @@ Item {
   // "what is it doing" single.
   property var task: null
 
-  // The guests something was sent to and when, by key, for the notices: a guest
-  // turned off from here is not news.
+  // The guests that were turned off or restarted from here and when, by key, for
+  // the notices: that is not news.
   property var sent: ({})
 
   // Which host and token requests belong to. forget() moves it on, and every
@@ -277,7 +277,8 @@ Item {
       taskTimer.start()
     }, "POST", body)
     if (!sent) { power.task = null; return }
-    power.sent = Object.assign({}, power.sent, { [task.key]: Date.now() })
+    if (task.action !== "start" && task.action !== "resume")
+      power.sent = Object.assign({}, power.sent, { [task.key]: Date.now() })
   }
 
   // The action's task, polled until Proxmox says it has stopped. A shutdown

@@ -116,7 +116,7 @@ export function answer(yes) {
 
 function run(key, name, action) {
   S.task = { key, action };
-  S.sent = { ...S.sent, [key]: Date.now() };
+  if (action !== "start" && action !== "resume") S.sent = { ...S.sent, [key]: Date.now() };
   changed();
   setTimeout(() => {
     const frozen = action === "suspend" || action === "resume";

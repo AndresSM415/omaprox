@@ -45,6 +45,25 @@ test("notify: what was turned off from the panel is not news, nor are guests of 
   assert.deepEqual(run([on, off, off], { expected: { "lxc/1": 1e12 - Notify.EXPECTED_MS } }), ["", "", "g1"], "an hour ago explains nothing");
 });
 
+test("notify: once it has come up again, what was done to it before explains nothing", () => {
+  const up = (uptime) => ({ guests: [g(1, "running", { uptime })] }), expected = { "lxc/1": 1e12 };
+  assert.deepEqual(run([up(500), off, off, up(5), up(15), off, off], { expected }), ["", "", "", "", "", "", "g1"], "shut down from here, started, and crashed");
+  assert.deepEqual(run([up(500), up(510), up(4), up(14), off, off], { expected }), ["", "", "", "", "", "g1"], "a restart too quick to be seen");
+  assert.deepEqual(run([up(500), up(510), up(520), off, off], { expected }), ["", "", "", "", ""], "a shutdown that takes its time");
+  assert.deepEqual(run([up(500), up(510), off, off], { expected: { "node/pve1": 1e12 } }), ["", "", "", ""]);
+  assert.deepEqual(run([up(500), off, off, up(5), off, off], { expected: { "node/pve1": 1e12 } }).at(-1), "g1", "after its host was restarted");
+});
+
+test("notify: a server that makes up guests is not listened to for long", () => {
+  let last = null, now = 1e12, told = 0, most = 0;
+  for (let i = 0; i < 90; i++) {
+    const guests = (n, status) => Array.from({ length: 2000 }, (_, k) => g(n * 2000 + k, status));
+    for (const status of ["running", "stopped", "stopped"]) { now += 1000; const seen = Notify.compare(last, { guests: guests(i, status), nodes: [], storages: [], full: {}, expected: {}, now, maxGapMs: 60000 }); last = seen.next; told += seen.news.length; }
+    most = Math.max(most, Object.keys(last.told).length);
+  }
+  assert.deepEqual([told, most], [Notify.MAX_TOLD, Notify.MAX_TOLD]);
+});
+
 test("notify: nothing about what happened while nobody was asking", () => {
   assert.deepEqual(run([on, { ...off, wait: 3600000 }, off, off]), ["", "", "", ""], "asleep, locked or away");
   assert.deepEqual(run([on, on, { ...off, wait: 59000 }, off]), ["", "", "", "g1"]);
@@ -73,12 +92,12 @@ test("notify: the words, one message a kind however many there are", () => {
 });
 
 test("notify: a name from the server is text and stays in its place", () => {
-  for (const name of ["--exec", "-u", "<b>x</b><img src=file:///etc/passwd>", "&lt;", "x".repeat(5000)]) {
+  for (const name of ["--exec", "-u", "<b>x</b><img src=file:///etc/passwd>", "&lt;", "x".repeat(5000), "https://evil.example/x", "http:\\\\evil", "\"onclick=\""]) {
     for (const kind of ["guest", "node", "storage", "host"]) for (const many of [1, 3]) {
       const [m] = Notify.messages(Array.from({ length: many }, () => ({ kind, name, detail: (kind === "storage" ? "87% used on " : "Container 1 on ") + name })));
       const c = Notify.command(m);
       assert.match(m.headline, /^[A-Z][a-z ]+: /); assert.doesNotMatch(m.body, /^-/);
-      assert.doesNotMatch(m.headline + m.body, /[<>&]/);
+      assert.doesNotMatch(m.headline + m.body, /[<>&"]|:\/|\/\//);
       assert.ok(m.headline.length + m.body.length < 600);
       assert.deepEqual(plain(c.slice(-4)), ["--exec", "omarchy-shell", "io.github.andressm415.omaprox", "open"]);
       assert.equal(c.length, 15);

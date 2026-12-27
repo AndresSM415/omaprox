@@ -58,7 +58,7 @@ Item {
           fontFamily: power.panel.fontFamily
           fontSize: Style.font.bodySmall
           iconSize: Style.font.bodySmall
-          onClicked: if (Date.now() - power.panel.pageAt < power.panel.settleMs) return
+          onClicked: if (!power.panel.settled()) return
             else modelData.id === "wake" ? Pve.wake.turnOn() : power.isNode ? Pve.power.requestNode(modelData.id)
             : Pve.power.request(power.guest, modelData.id, "guest")
         }
@@ -113,7 +113,7 @@ Item {
             foreground: power.panel.foreground
             fontFamily: power.panel.fontFamily
             fontSize: Style.font.bodySmall
-            onClicked: Pve.power.confirm()
+            onClicked: if (power.panel.settled()) Pve.power.confirm()
           }
 
           Button {
