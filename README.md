@@ -14,7 +14,8 @@ See every container and VM on your Proxmox, and open any of them with one key.
 
 ## Install
 
-Needs **Omarchy 4.6 or later**.
+Needs **Omarchy 4.6 or later**. Consoles use OpenSSH (`openssh`). A Windows remote
+desktop also needs FreeRDP 3 (`freerdp`) and `secret-tool` (`libsecret`).
 
 ```bash
 omarchy plugin add https://github.com/AndresSM415/omaprox.git --enable
