@@ -43,7 +43,11 @@ jobs:
   # because an old Arch image cannot install today's packages.
   omarchy:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      # An init that clears away ended processes. Without one they stay as
+      # zombies, and a test that waits for one to be gone waits forever.
+      options: --init
     timeout-minutes: 15
     steps:
       - name: Install what an Omarchy machine has
