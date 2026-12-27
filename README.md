@@ -4,7 +4,7 @@ See every container and VM on your Proxmox, and open any of them with one key.
 
 **[Try the live demo →](https://omaprox.andressm.com)** No Proxmox needed.
 
-![The overview and one guest](preview.png)
+![The list of guests, and one guest with its graphs](preview.png)
 
 - **Status at a glance:** what is running, what needs attention, CPU and memory.
 - **One key to get in:** SSH, a container's console, or a Windows remote desktop.
