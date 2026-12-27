@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -813,10 +812,15 @@ Panel {
   // One session a click: a pinned panel is still there for the second half of a
   // double click, which would open another.
   property double sessionAt: 0
-  function openSession(guest) {
+  function openSession(guest, node) {
     if (Date.now() - sessionAt < 700) return
     sessionAt = Date.now()
-    if (Pve.consoles.openGuest(guest)) close()
+    if (guest ? Pve.consoles.openGuest(guest) : Pve.consoles.openNode(node)) close()
+  }
+
+  // A right click on a row is `t` on it.
+  function rightClicked(index) {
+    if (aimed(index)) openConsole()
   }
 
   function openConsole() {
@@ -827,7 +831,7 @@ Panel {
     var node = Pve.selectedNode
       || (row && row.kind === "node" ? Pve.nodeByName(row.name) : null)
       || (row && row.vtype === "node" ? Pve.nodeByName(row.node) : null)
-    if (node) { if (Pve.consoles.openNode(node)) close(); return }
+    if (node) { openSession(null, node); return }
     Pve.flashStatus("Nothing selected")
   }
 
@@ -1363,7 +1367,6 @@ Panel {
           boundsBehavior: Flickable.StopAtBounds
           interactive: contentHeight > height
           onYChanged: root.rowsMoved()
-          ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
           model: rowModel
           currentIndex: root.cursorIndex

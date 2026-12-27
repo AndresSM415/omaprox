@@ -174,8 +174,6 @@ interface Setting {
   kind: string
   fallback: any
   options?: (string | number)[]
-  /** What the options are called, when not by their value and unit. */
-  names?: Record<string, string>
   unit?: string
   min?: number
   max?: number

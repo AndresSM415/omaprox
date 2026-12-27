@@ -25,7 +25,6 @@ test("settings: shown as the service reads them", () => {
   const now = (key, value) => Settings.current(def(key), value === undefined ? {} : { [key]: value });
   assert.deepEqual([now("refreshIntervalSec"), now("refreshIntervalSec", "30"), now("refreshIntervalSec", 1), now("refreshIntervalSec", 9999), now("refreshIntervalSec", "x")], [10, 30, 5, 300, 10]);
   assert.deepEqual([now("smoothMeters"), now("smoothMeters", "Off"), now("smoothMeters", true), now("showTemplates", "on"), now("showTemplates", "no")], [true, false, true, true, false]);
-  assert.deepEqual([now("leftClick"), now("leftClick", "Page"), now("leftClick", "Sideways")], ["Session", "Page", "Session"]);
   assert.deepEqual([now("nodeSshUser"), now("nodeSshUser", " admin "), now("nodeSshUser", ""), now("rdpUser")], ["root", "admin", "root", ""]);
   assert.equal(Settings.current(def("nodeSshUser"), null), "root");
   for (const d of Settings.ALL) for (const odd of [{ toString: null }, [], {}]) assert.equal(Settings.current(d, { [d.key]: odd }), d.fallback, d.key);
@@ -35,7 +34,6 @@ test("settings: shown as the service reads them", () => {
 test("settings: a value set by hand is one of the choices, in its place", () => {
   assert.deepEqual(plain(Settings.choices(def("refreshIntervalSec"), 15).map((c) => c.label)), ["5s", "10s", "15s", "30s", "60s"]);
   assert.deepEqual(plain(Settings.choices(def("memWarnPercent"), 90).map((c) => c.label)), ["80%", "90%", "95%"]);
-  assert.deepEqual(plain(Settings.choices(def("leftClick"), "Page")), [{ value: "Session", label: "opens it" }, { value: "Page", label: "shows page" }]);
   const turn = (now, by) => Settings.neighbour(def("refreshIntervalSec"), now, by);
   assert.deepEqual([turn(15, 1), turn(15, -1), turn(60, 1), turn(5, -1), turn(60, -99)], [30, 10, 60, 5, 5]);
 });

@@ -108,13 +108,19 @@ Item {
     }
   }
 
-  // The whole row opens the node's page, the way a guest's does.
+  // The whole row opens the node's page, and a right click its shell, the way
+  // a guest's does.
   MouseArea {
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     readonly property bool pointed: containsMouse && nodeEntry.panel.pointerActive
     onPointedChanged: if (pointed) nodeEntry.panel.setCursor(nodeEntry.rowIndex)
-    onClicked: { nodeEntry.panel.setCursor(nodeEntry.rowIndex); nodeEntry.panel.openCursorRow() }
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: function(mouse) {
+      if (mouse.button === Qt.RightButton) { nodeEntry.panel.rightClicked(nodeEntry.rowIndex); return }
+      nodeEntry.panel.setCursor(nodeEntry.rowIndex)
+      nodeEntry.panel.openCursorRow()
+    }
   }
 }

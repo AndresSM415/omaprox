@@ -158,10 +158,9 @@ place rather than rebuilding, so live figures never flicker or move the list —
 and `r` still refreshes on demand when a poll is too far away.
 
 Mouse: on the bar icon, left click toggles the panel, right click refreshes and
-middle click opens the web UI. In the panel, a left click on a running guest
-opens SSH, its console or its remote desktop, and a right click opens its page;
-the settings can swap the two. A stopped guest and a node open their page either
-way.
+middle click opens the web UI. In the panel, a left click on a guest or a node
+opens its page, and a right click is `t`: SSH, its console or its remote
+desktop.
 
 **Pin:** press `p` or the pin button at the top of the panel and it stays put —
 outside clicks and a final `esc` are ignored until you unpin, close it from the
@@ -413,7 +412,6 @@ the few that are only there. It hot-reloads on save:
 | `credentialsPath` | `~/.config/omaprox/token` | where the token file lives |
 | `refreshIntervalSec` | 10 | how often the overview refreshes; once for all monitors, and not while the screen is locked |
 | `caCert` | `pve-root-ca.pem` beside the token, if present | PEM for the CA that signed the Proxmox certificate; without one, the system's CAs. The certificate is always verified |
-| `leftClick` | `Session` | what a left click on a running guest does: `Session` opens SSH, its console or its remote desktop, `Page` shows its page. A right click does the other |
 | `nodeSshUser` | `root` | user for the container console, which lands on the node |
 | `guestSshUser` | `root` | user for the Linux VM console, which lands on the guest |
 | `rdpUser` | — | the Windows username to offer when none is saved yet. No password setting exists by design |

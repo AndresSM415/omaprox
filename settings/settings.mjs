@@ -14,13 +14,11 @@ export var GROUPS = [
     { key: "showRunningCount", label: "Running count on the bar", kind: "switch", fallback: true,
       help: "The number of running guests, beside the icon." },
     { key: "showTemplates", label: "Show templates", kind: "switch", fallback: false,
-      help: "Templates never run, so they are left out unless you ask." },
+      help: "Frozen guests that Proxmox copies new ones from. They never run." },
     { key: "smoothMeters", label: "Smooth meters", kind: "switch", fallback: true,
       help: "Meters glide to a new value instead of jumping." }
   ] },
   { title: "CONSOLES", rows: [
-    { key: "leftClick", label: "Left click", kind: "pick", fallback: "Session", options: ["Session", "Page"], names: { Session: "opens it", Page: "shows page" },
-      help: "On a running guest: SSH or remote desktop, or its page. A right click does the other." },
     { key: "nodeSshUser", label: "SSH user, hosts", kind: "text", fallback: "root",
       help: "Also how a container's console gets to its host." },
     { key: "guestSshUser", label: "SSH user, Linux VMs", kind: "text", fallback: "root",
@@ -43,7 +41,6 @@ export function current(def, settings) {
   if (raw === undefined || raw === null || typeof raw === "object") return def.fallback;
   if (def.kind === "switch") return typeof raw === "boolean" ? raw : /^(on|true|yes|1)$/i.test(String(raw));
   if (typeof def.fallback === "number") { var n = parseInt(String(raw), 10); return isFinite(n) ? Math.max(def.min || 0, Math.min(def.max || n, n)) : def.fallback; }
-  if (def.kind === "pick") return (def.options || []).indexOf(raw) >= 0 ? raw : def.fallback;
   return String(raw).trim() || def.fallback;
 }
 
@@ -55,7 +52,7 @@ export function choices(def, now) {
   if (values.indexOf(now) < 0) values.push(now);
   if (typeof now === "number") values.sort(function(a, b) { return Number(a) - Number(b) });
   return values.map(function(v) {
-    return { value: String(v), label: def.names && def.names[String(v)] || String(v) + (def.unit || "") };
+    return { value: String(v), label: String(v) + (def.unit || "") };
   });
 }
 

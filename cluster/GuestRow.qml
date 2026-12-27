@@ -128,24 +128,20 @@ Item {
     cursorShape: Qt.PointingHandCursor
     readonly property bool pointed: containsMouse && entry.panel.pointerActive
     onPointedChanged: if (pointed) entry.panel.setCursor(entry.rowIndex)
-    // Left is a session on the guest and right is its page, or the other way
-    // around when the leftClick setting says so. A guest that is not
-    // running has only a page. While the row is asking something, a click on it
-    // takes the question away and does no more: the answers have buttons.
+    // Left opens the guest's page and right is `t`: SSH, its console or its
+    // remote desktop. While the row is asking something, a click on it takes
+    // the question away and does no more: the answers have buttons.
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onClicked: function(mouse) {
       if (entry.confirming) { Pve.power.cancel(); return }
-      if ((mouse.button === Qt.LeftButton) === Pve.clickOpensSession && entry.hasConsole && entry.guest) {
-        if (entry.panel.aimed(entry.rowIndex)) entry.panel.openSession(entry.guest)
-        return
-      }
+      if (mouse.button === Qt.RightButton) { entry.panel.rightClicked(entry.rowIndex); return }
       entry.panel.setCursor(entry.rowIndex)
       entry.panel.openCursorRow()
     }
   }
 
   // Declared after the row-wide MouseArea so it wins the click. It says which
-  // kind of session a left click opens: a console or a remote desktop. Two
+  // kind of session a right click opens: a console or a remote desktop. Two
   // targets.
   //
   // A stopped guest keeps the button in place, dimmed and inert, rather than
