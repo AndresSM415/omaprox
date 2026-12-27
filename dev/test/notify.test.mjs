@@ -110,6 +110,8 @@ test("the cluster answer: storages, a shared one once, and only what is there", 
     { type: "storage", storage: "nas", node: "a", status: "available", shared: 1, disk: 9, maxdisk: 10 }, { type: "storage", storage: "nas", node: "b", status: "available", shared: 1, disk: 9, maxdisk: 10 },
     { type: "storage", storage: "gone", node: "a", status: "unknown", disk: 0, maxdisk: 0 }, { type: "storage", storage: "../x", node: "a", status: "available", disk: 1, maxdisk: 2 }];
   assert.deepEqual(plain(Cluster.splitResources(raw, {}).storages.map((x) => x.key)), ["storage/a/local", "storage/b/local", "storage/nas"]);
+  const twice = [...raw, ...raw, { type: "node", node: "a", status: "online" }, { type: "node", node: "b" }, { type: "node", node: "a", status: "offline" }];
+  assert.deepEqual([plain(Cluster.splitResources(twice, {}).storages.map((x) => x.key)), plain(Cluster.splitResources(twice, {}).nodes.map((x) => x.name))], [["storage/a/local", "storage/b/local", "storage/nas"], ["a", "b"]]);
   const many = Array.from({ length: 5000 }, (_, i) => ({ type: "storage", storage: "s" + i, node: "a", status: "available", disk: 1, maxdisk: 2 }));
   assert.equal(Cluster.splitResources(many, {}).storages.length, Cluster.MAX_STORAGES);
 });

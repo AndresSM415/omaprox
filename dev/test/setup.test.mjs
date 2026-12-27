@@ -217,6 +217,19 @@ test("omaprox-setup: taken back while Proxmox is thinking, it is over at once an
   assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("omaprox-setup")), []);
 });
 
+test("no script uses /tmp: without a session folder it is one of your own, closed to others", async () => {
+  for (const name of readdirSync(root + "bin")) assert.doesNotMatch(readFileSync(root + "bin/" + name, "utf8").replace(/^\s*#.*$/gm, ""), /\/tmp|tmpbase/, name);
+  // "/" is someone else's, unless this runs as root, as it does on GitHub.
+  for (const runtime of ["", "/nonexistent"].concat(process.getuid() === 0 ? [] : ["/"])) {
+    const home = join(dir, "bare" + ++turn), cfg = join(home, "cfg"); mkdirSync(cfg, { recursive: true });
+    const child = spawn("bash", [root + "bin/omaprox-setup", join(cfg, "token")], { env: { PATH: process.env.PATH, HOME: home, XDG_RUNTIME_DIR: runtime } });
+    child.stdin.end(Steps.helperInput("127.0.0.1:" + port, TOKEN, readFileSync(join(dir, "ca.pem"), "utf8")));
+    assert.equal(await new Promise((r) => child.on("close", r)), 0, runtime);
+    assert.equal(statSync(join(home, ".cache/omaprox")).mode & 0o777, 0o700);
+    assert.deepEqual(readdirSync(join(home, ".cache/omaprox")), [], "and nothing left in it");
+  }
+});
+
 test("omaprox-setup: a saved certificate is used again; a custom one is left where it is", async () => {
   assert.deepEqual([(await setup({ ca: "", saved: "ca" })).code, (await setup({ ca: "other", saved: "ca" })).code], [0, 4]);
   assert.deepEqual((await setup({ ca: "", own: "ca" })).files, ["token"]);

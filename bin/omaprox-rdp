@@ -36,6 +36,14 @@
 
 set -uo pipefail
 
+# Where files go that are only needed for a moment: the session's own folder, or
+# one in the home folder. Never /tmp, which everyone on the computer can write to.
+PRIVATE=${XDG_RUNTIME_DIR:-}
+if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
+  PRIVATE=${XDG_CACHE_HOME:-$HOME/.cache}/omaprox
+  mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 1; }
+fi
+
 VMID=""
 # The username to offer when none is saved for the address (the rdpUser
 # setting). Only ever an offer: a second /u: beside the one a saved password
@@ -450,7 +458,7 @@ probe_fingerprint() {
   local log fp envlines rc
   envlines=$(freerdp_env); rc=$?
   ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
-  log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
+  log=$(mktemp "$PRIVATE/omaprox-rdp.probe.XXXXXX") || return 1
   # This runs in a subshell of its own, so these go when it does.
   trap 'rm -f -- "$log"; exit 130' INT TERM HUP
   local -a certopts trustenv
@@ -534,10 +542,9 @@ launch_watched() {
   envlines=$(freerdp_env); rc=$?
   ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
 
-  local tmpbase=${XDG_RUNTIME_DIR:-/tmp}
   local log args_file waited=0
-  log=$(mktemp "$tmpbase/omaprox-rdp.log.XXXXXX") || return 2
-  args_file=$(mktemp "$tmpbase/omaprox-rdp.args.XXXXXX") || { rm -f "$log"; return 2; }
+  log=$(mktemp "$PRIVATE/omaprox-rdp.log.XXXXXX") || return 2
+  args_file=$(mktemp "$PRIVATE/omaprox-rdp.args.XXXXXX") || { rm -f "$log"; return 2; }
   SCRATCH=("$log" "$args_file")
   trap abandon INT TERM HUP
 
@@ -561,7 +568,7 @@ launch_watched() {
   # with its own stdio on /dev/null, so a terminal or pipe that started this
   # script is not kept open by it.
   local pidfile
-  pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 2; }
+  pidfile=$(mktemp "$PRIVATE/omaprox-rdp.pid.XXXXXX") || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 2; }
   SCRATCH+=("$pidfile")
   local -a trustenv
   mapfile -t trustenv <<<"$envlines"

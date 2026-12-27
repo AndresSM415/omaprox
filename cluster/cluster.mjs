@@ -185,11 +185,17 @@ export function splitResources(raw, options) {
 
   var keptNodes = nodes.result()
   var keptGuests = guests.result()
+  // Proxmox lists everything once. A list with something twice in it would be
+  // drawn with two rows of one key, and rows are told apart by theirs. They are
+  // in order here, so the same ones are side by side.
+  /** @template T @param {T[]} items @param {(item: T) => string|number} key @returns {T[]} */
+  function once(items, key) {
+    return items.filter(function(item, at) { return at === 0 || key(item) !== key(items[at - 1]) })
+  }
   return {
-    nodes: keptNodes.items,
-    // One guest a vmid, as Proxmox has it: they are in vmid order here.
-    guests: keptGuests.items.filter(function(g, at, all) { return at === 0 || g.vmid !== all[at - 1].vmid }),
-    storages: storages.result().items,
+    nodes: once(keptNodes.items, function(n) { return n.name }),
+    guests: once(keptGuests.items, function(g) { return g.vmid }),
+    storages: once(storages.result().items, function(s) { return s.key }),
     guestsLeftOut: keptGuests.leftOut,
     nodesLeftOut: keptNodes.leftOut
   }

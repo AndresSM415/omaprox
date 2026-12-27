@@ -157,6 +157,9 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   leaves or changes the form goes through `Setup.stop()`. The helper runs under
   `timeout -k 2 30`, which hands the signal to curl as well; from the moment it
   starts saving it ignores signals and finishes.
+- **What fails is not asked for again at once** (0.4.0). A page's history that was
+  refused went out again with every poll, half a megabyte or more each time.
+  `History.failed` holds it back for a minute.
 - **A message has to be worth the interruption** (0.4.0). `Notify.compare` only
   compares answers that follow each other, wants two in a row to say a guest is
   down, and knows what was turned off from here. That explains a stop only

@@ -29,6 +29,14 @@ umask 077
 # So that [A-Za-z0-9] means those and not é or ² too, as the panel has it.
 export LC_ALL=C
 
+# Where files go that are only needed for a moment: the session's own folder, or
+# one in the home folder. Never /tmp, which everyone on the computer can write to.
+PRIVATE=${XDG_RUNTIME_DIR:-}
+if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
+  PRIVATE=${XDG_CACHE_HOME:-$HOME/.cache}/omaprox
+  mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 9; }
+fi
+
 TOKEN_FILE=${1:-}
 OWN_CA=${2:-}
 [[ -n $TOKEN_FILE && $TOKEN_FILE != *$'\n'* && $OWN_CA != *$'\n'* ]] || { echo "usage: omaprox-setup <token file> [<CA file>]" >&2; exit 2; }
@@ -51,7 +59,7 @@ URL_RE="^https://($NAME):[0-9]{1,5}/api2/json/access/permissions\$"
 TOKEN_RE='^[^][:space:][:cntrl:]:/"'\''\\=!@]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+=[A-Za-z0-9-]{8,128}$'
 [[ $HOST =~ $HOST_RE && $URL =~ $URL_RE && $TOKEN =~ $TOKEN_RE ]] || exit 2
 
-WORK=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/omaprox-setup.XXXXXX") || exit 9
+WORK=$(mktemp -d "$PRIVATE/omaprox-setup.XXXXXX") || exit 9
 NEW_TOKEN="" NEW_CA="" OLD_CA=""
 trap 'rm -rf -- "$WORK"; rm -f -- "$NEW_TOKEN" "$NEW_CA" "$OLD_CA"' EXIT
 trap 'exit 130' INT TERM HUP

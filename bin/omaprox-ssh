@@ -25,6 +25,14 @@
 
 set -uo pipefail
 
+# Where files go that are only needed for a moment: the session's own folder, or
+# one in the home folder. Never /tmp, which everyone on the computer can write to.
+PRIVATE=${XDG_RUNTIME_DIR:-}
+if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
+  PRIVATE=${XDG_CACHE_HOME:-$HOME/.cache}/omaprox
+  mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 1; }
+fi
+
 VMID=""
 GUESS=""
 while [[ ${1:-} == --* ]]; do
@@ -235,7 +243,7 @@ connect() {
 # A test shares nothing of this machine's with the host, whatever ~/.ssh/config
 # forwards for a real session: no agent, no display, no ports.
 PROBE_ONLY=(-a -x -o ClearAllForwardings=yes -o PermitLocalCommand=no)
-PROBE_ERR=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-ssh.XXXXXX") || exit 1
+PROBE_ERR=$(mktemp "$PRIVATE/omaprox-ssh.XXXXXX") || exit 1
 trap 'rm -f -- "$PROBE_ERR"' EXIT
 probe() {
   ssh "${PROBE_ONLY[@]}" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
