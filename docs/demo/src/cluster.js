@@ -17,7 +17,7 @@ const GUESTS = [
   [106, "grafana", "lxc", "borealis", "debian", 1, 0.04, 0.7, 2, 3.4, 16, "data", 1],
   [107, "staging", "lxc", "atlas", "debian", 0, 0.05, 0.9, 2, 5.2, 16, "dev", 0],
   [201, "win11", "qemu", "atlas", "win11", 1, 0.09, 7.2, 16, 0, 128, "desk", 0],
-  [202, "dev-box", "qemu", "atlas", "l26", 1, 0.21, 9.8, 16, 0, 96, "dev", 0],
+  [202, "t3os", "qemu", "atlas", "l26", 1, 0.21, 9.8, 16, 0, 96, "dev", 0],
   [203, "homeassistant", "qemu", "borealis", "l26", 1, 0.06, 1.9, 4, 0, 32, "home", 1],
   [204, "backups", "qemu", "borealis", "l26", 0, 0.04, 1.4, 4, 0, 32, "data", 1],
 ].map(([vmid, name, type, node, os, on, cpu, mem, maxmem, disk, maxdisk, tags, onboot]) => ({
