@@ -7,7 +7,7 @@
 // Which Omaprox this is, for the foot of the page. Written here and not read from
 // the manifest: after an update the old code runs until the shell restarts, and
 // this says which one is running. A test holds the two together.
-export var VERSION = "0.4.0";
+export var VERSION = "1.0.0";
 export var PROJECT = "https://github.com/AndresSM415/omaprox";
 
 /** @type {{title: string, rows: Setting[]}[]} */

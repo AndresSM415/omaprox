@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.andressm415.omaprox",
   "name": "Omaprox",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "author": "AndresSM415",
   "license": "MIT",
   "description": "Your Proxmox in the Omarchy bar: every container and VM at a glance, a shell or remote desktop in one click, graphs, notifications when something goes down, and power buttons if you allow them. Live demo: omaprox.andressm.com",

@@ -17,7 +17,7 @@ other apps normally (especially typing).
   gives it the keyboard; clicking back on the card returns the keyboard to the
   panel and `j`/`k` work again.
 - **Several monitors: done.** See "Other monitors" below. It takes Omarchy 4.6,
-  which Omaprox requires as a whole since 0.4.0.
+  which Omaprox requires as a whole since 1.0.0.
 
 ## What the problem actually was
 

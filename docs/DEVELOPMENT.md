@@ -86,33 +86,33 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   (`Panel.filterKey`, using Omarchy's `Util.editsFilter`), and Ctrl+V or
   Shift+Insert pastes at most 256 bytes, giving up after two seconds
   (`filterPaste`). Don't put a `TextField` back.
-- **Power actions are the only writes, and stay narrow** (0.4.0). They are
+- **Power actions are the only writes, and stay narrow** (1.0.0). They are
   offered only where `GET /access/permissions` shows `VM.PowerMgmt`
   (`Permissions.hasPrivilege`), POSTed only to the five endpoints in
   `Power.POWER_ENDPOINTS`, confirmed where they can lose work, one at a time,
   and never reachable over IPC. Proxmox enforces the permission on every
   request regardless.
-- **The exact guest is asked about before anything is sent** (0.4.0, from #11).
+- **The exact guest is asked about before anything is sent** (1.0.0, from #11).
   The full permission list leaves out paths where the token has nothing, so a
   guest closed off with NoAccess under a grant on `/vms` looks like one that
   inherits it. `?path=/vms/<vmid>` has Proxmox work it out
   (`Permissions.holdsAt`). The list decides which rows show buttons; only the
   exact answer lets an action go.
-- **A node's power is kept apart from the guests'** (0.4.0). It takes
+- **A node's power is kept apart from the guests'** (1.0.0). It takes
   `Sys.PowerMgmt`, is offered only in the node's own view and only on
   Proxmox's exact answer, and `POST /nodes/<node>/status` gets one of two fixed
   bodies (`Power.NODE_COMMANDS`). Proxmox answers with nothing to follow and
   acts two seconds later, so `Power.nodeGoing` goes by the uptime.
-- **Waking a host is the one thing sent anywhere but to Proxmox** (0.4.0).
+- **Waking a host is the one thing sent anywhere but to Proxmox** (1.0.0).
   `bin/omaprox-wake` broadcasts on the interface that reaches the host
   directly, and refuses when a router, VPN or Tailscale is in between. The MAC
   comes from the node's own field and is checked by `Wake.wakeAddress` and again
   by the helper; the field's broadcast address is ignored, so the server never
   picks where this computer sends.
-- **Omarchy 4.6 is the oldest supported** (0.4.0). A manifest has no field for
+- **Omarchy 4.6 is the oldest supported** (1.0.0). A manifest has no field for
   that and nothing checks it at install, so an older shell only logs a QML
   error and shows no widget. The README and the release notes have to say it.
-- **One service for every monitor** (0.4.0). Omarchy builds a bar for each
+- **One service for every monitor** (1.0.0). Omarchy builds a bar for each
   monitor, and a panel with it. `Service.qml` is a QML singleton that `qmldir`
   names `Pve`, so there is one poll, one set of answers and one power action at
   a time however many monitors there are. Consequences:
@@ -125,24 +125,24 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
     so run `omarchy restart shell` after changing `Service.qml`;
   - a member that does not exist reads as undefined, so `dev/check-qml.mjs`
     checks every `Pve.x`.
-- **A closed panel holds no rows and no content** (0.4.0). The `Loader` in
+- **A closed panel holds no rows and no content** (1.0.0). The `Loader` in
   `Panel.qml` builds them on opening and drops them after the closing fade
   (`showing`), so nothing outside it may name an item inside it.
-- **The cursor is on a guest, not on a line** (0.4.0). A poll that puts a row
+- **The cursor is on a guest, not on a line** (1.0.0). A poll that puts a row
   in, such as a new alert, moves every guest below it. The cursor kept its line
   number, and `s` started a guest nobody had chosen. `Panel.followCursor` puts
   it back on its row by key, or takes it off the list when the row is gone.
-- **A key acts on what is highlighted, or on nothing** (0.4.0). With no cursor
+- **A key acts on what is highlighted, or on nothing** (1.0.0). With no cursor
   showing, `currentRow` still named a row, so `s` right after opening started
   the first guest and `F` reset it. Everything that acts goes through
   `Panel.cursorRow` and `actionGuest`; `currentRow` is only a place in the list.
-- **A click acts on the guest that was highlighted when it came** (0.4.0). An
+- **A click acts on the guest that was highlighted when it came** (1.0.0). An
   alert, or a one-line message above the list, slides another guest under a
   resting mouse. Whatever moves the list calls `Panel.rowsMoved()`, and a click
   that opens a session or powers a guest asks `Panel.aimed()` first. Anything
   else only highlights the row. It says nothing, because a message is a line
   above the list and moves it again.
-- **A connection is tried before it is kept** (0.4.0). `bin/omaprox-setup` gets
+- **A connection is tried before it is kept** (1.0.0). `bin/omaprox-setup` gets
   the token on stdin, sends it only to a server whose certificate checks out
   (the CA just pasted, the saved one, or the system's), and writes nothing
   until Proxmox has accepted it, so a bad paste cannot lose a setup that
@@ -152,15 +152,15 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   The token and the certificate change together: both are written out beside
   the old ones first, and if the token cannot take its place the certificate
   goes back, since one without the other is no connection at all.
-- **Leaving the form takes a Connect back** (0.4.0). Esc used to close the page
+- **Leaving the form takes a Connect back** (1.0.0). Esc used to close the page
   only, and a slow server became the connection seconds later. Everything that
   leaves or changes the form goes through `Setup.stop()`. The helper runs under
   `timeout -k 2 30`, which hands the signal to curl as well; from the moment it
   starts saving it ignores signals and finishes.
-- **What fails is not asked for again at once** (0.4.0). A page's history that was
+- **What fails is not asked for again at once** (1.0.0). A page's history that was
   refused went out again with every poll, half a megabyte or more each time.
   `History.failed` holds it back for a minute.
-- **A message has to be worth the interruption** (0.4.0). `Notify.compare` only
+- **A message has to be worth the interruption** (1.0.0). `Notify.compare` only
   compares answers that follow each other, wants two in a row to say a guest is
   down, and knows what was turned off from here. That explains a stop only
   until the guest has been seen up again, or one started from here that crashes
@@ -169,59 +169,59 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   home would report one. Names go to `omarchy-notification-send` as arguments,
   behind a word of ours, since its first argument may be an option, and without
   what markup and links are made of, since Omarchy draws the body as rich text.
-- **Search patterns for pasted text have lengths** (0.4.0). An unbounded
+- **Search patterns for pasted text have lengths** (1.0.0). An unbounded
   `[^...]+@` is tried again from every letter of a long word: 16 KB without a
   space held the shell for a third of a second. Time new ones in `qml6`; Node
   is several times faster.
-- **Commands for a root shell are plain** (0.4.0). One `pveum` a line, no
+- **Commands for a root shell are plain** (1.0.0). One `pveum` a line, no
   script, so whoever pastes them can read them all. The token's name goes into
   them only if it cannot end its quotes (`TOKEN_ID`), and no command removes or
   replaces a token, which another computer may be using.
-- **A change handler does not read a binding on the same change** (0.4.0).
+- **A change handler does not read a binding on the same change** (1.0.0).
   `onCursorIndexChanged` ran before `actionGuest` had moved on, so the check
   that drops a question about another guest compared it with the old one and
   kept it. The question was off the screen, and Enter on the next guest answered
   it. Handlers call `rowAtCursor()` and `guestChosen()`, and a key looks again
   (`dropStalePowerQuestion`) before it answers anything. Found by pressing keys
   at random while the cluster changed; four readings of the code had missed it.
-- **Only an answer answers** (0.4.0). With the mouse on a guest, typing "same
+- **Only an answer answers** (1.0.0). With the mouse on a guest, typing "same
   day" shut it down: `s` asked and `y` said yes. A key that is no answer closes
   the question and is used up by that.
-- **A page ignores clicks on its power buttons for 0.4 s** (0.4.0). The second
+- **A page ignores clicks on its power buttons for 0.4 s** (1.0.0). The second
   half of a double click on a row used to land on Start.
-- **Ranges in a shell script follow the language** (0.4.0). `[A-Za-z0-9]` in
+- **Ranges in a shell script follow the language** (1.0.0). `[A-Za-z0-9]` in
   `[[ =~ ]]` matches `é` and `²` under en_US, so the address rule there was not
   the panel's. The rule runs under `LC_ALL=C`.
-- **A guest is its type and vmid, not where it is** (0.4.0). The key used to
+- **A guest is its type and vmid, not where it is** (1.0.0). The key used to
   carry the node, so a guest that migrated while its page was open turned the
   page into the overview, and `s` acted on the first guest there. A page whose
   guest is gone says so (`Views.buildRows`), and what was kept about a guest
   goes with it (`Cluster.forgetGone`).
-- **No clock in a binding** (0.4.0). `Date.now()` is read when something else
+- **No clock in a binding** (1.0.0). `Date.now()` is read when something else
   changes, and nothing changes while a host is down: Turn on, meant to be
   offered ten minutes after a failed reboot, never was. A timer clears
   `nodeSent` instead.
-- **Ctrl-C while connecting means do not connect** (0.4.0). FreeRDP runs in a
+- **Ctrl-C while connecting means do not connect** (1.0.0). FreeRDP runs in a
   session of its own, so `bin/omaprox-rdp` ends that whole group itself.
-- **Every field of an answer is read as what it should be** (0.4.0).
+- **Every field of an answer is read as what it should be** (1.0.0).
   `Format.textOf` and `numberOf`, never `String()` or `Number()`: those throw on
   `{"toString": null}`, and one such field lost the whole answer. Text is cut
   at 256 characters where it enters (`cleanText`), because the 8 MB cap there
   was on a response let one 5 MB name hold the shell for two seconds per layout.
-- **An answer is as large as its kind may be** (0.4.0). JSON is parsed on the
+- **An answer is as large as its kind may be** (1.0.0). JSON is parsed on the
   shell's one thread, and a 6 MB answer about one guest held it for a second.
   The two lists that grow with the cluster may be 2 MB, everything else 256 KB
   (`Request.maxBytes`).
-- **Another host is another cluster** (0.4.0). `onHostChanged` drops everything
+- **Another host is another cluster** (1.0.0). `onHostChanged` drops everything
   the last one said, and every answer is checked against the session it was
   asked in (`Service.current`).
-- **A refused account is not a refused password** (0.4.0). Locked, disabled or
+- **A refused account is not a refused password** (1.0.0). Locked, disabled or
   expired is verdict 9 in `bin/omaprox-rdp` and keeps what is saved; only a
   refused login forgets it.
-- **A question goes when its view does** (0.4.0). One asked in a guest's view
+- **A question goes when its view does** (1.0.0). One asked in a guest's view
   used to survive opening a search, where Enter on a result would have
   confirmed it unseen (`Panel.dropStalePowerQuestion`).
-- **Power answers belong to the host and token that sent them** (0.4.0). A
+- **Power answers belong to the host and token that sent them** (1.0.0). A
   new host or token, or a rejected one, moves `powerSession` on; the action,
   its task polling and the permissions fetch each drop an answer from an older
   session, and a running action stops being watched (measured in a VM: no
