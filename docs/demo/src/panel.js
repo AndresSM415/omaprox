@@ -23,6 +23,10 @@ export const onCursor = { fn: () => {}, last: "" };
 /** The guest or host the panel is on: the open page's, or the cursor's. */
 export const here = () => (!S.open || S.setup ? "" : inPage() ? S.selectedKey : cursor.replace(/^alert\//, ""));
 
+/** Fingers and no mouse: they need a way back, and cannot right click. */
+export const touch = matchMedia("(pointer: coarse)").matches;
+const BACK = touch ? "" : "  ·  H TO GO BACK";
+
 const inPage = () => S.selectedKey !== "" && !S.filter;
 const guestOf = (row) => (row && row.guest ? row.guest : null);
 const current = () => (inPage() ? Service.selectedGuest() : guestOf(rows.find((r) => r.key === cursor)));
@@ -240,8 +244,8 @@ function hero() {
   const guest = Service.selectedGuest(), node = Service.selectedNode(), bad = Service.alarms();
   if (S.setup) return ["Omaprox", S.setup === "settings" ? "HOW OMAPROX BEHAVES" : "WHAT THE TOKEN MAY DO", "SETUP"];
   if (S.filtering) return ["Search", rows.filter((r) => r.kind === "guest").length + " MATCHING  ·  ESC TO LEAVE SEARCH", bad ? bad + (bad === 1 ? " ALERT" : " ALERTS") : ""];
-  if (guest) return [guest.name, (guest.type === "lxc" ? "LXC " : "QEMU ") + guest.vmid + "  ·  " + guest.node.toUpperCase() + "  ·  H TO GO BACK", guest.status.toUpperCase()];
-  if (node) return [node.name, "NODE  ·  " + node.status.toUpperCase() + "  ·  H TO GO BACK", node.status.toUpperCase()];
+  if (guest) return [guest.name, (guest.type === "lxc" ? "LXC " : "QEMU ") + guest.vmid + "  ·  " + guest.node.toUpperCase() + BACK, guest.status.toUpperCase()];
+  if (node) return [node.name, "NODE  ·  " + node.status.toUpperCase() + BACK, node.status.toUpperCase()];
   return ["homelab", Cluster.clusterSummary(S.guests).toUpperCase() + "  ·  " + S.nodes.length + " NODES", bad ? bad + (bad === 1 ? " ALERT" : " ALERTS") : "ALL WELL"];
 }
 
@@ -263,7 +267,7 @@ export function render() {
   if (cursor && !inPage() && !rows.some((r) => r.key === cursor)) cursor = "";
   if (onCursor.last !== here()) onCursor.fn((onCursor.last = here()));
   const [title, meta, badge] = hero();
-  put(root.querySelector("header"), MARK + `<div><h3>${esc(title)}</h3><small>${esc(meta)}</small></div>${badge ? `<span class="badge">${esc(badge)}</span>` : ""}`);
+  put(root.querySelector("header"), (touch && (inPage() || S.setup || S.filtering) ? '<button class="back-to" data-act="back" aria-label="Back to the list">‹</button>' : MARK) + `<div><h3>${esc(title)}</h3><small>${esc(meta)}</small></div>${badge ? `<span class="badge">${esc(badge)}</span>` : ""}`);
   put(root.querySelector(".status"), S.filtering ? `<span class="find">${S.filter ? esc(S.filter) : '<span class="dim">Name, id, node or #tag</span>'}<i class="caret"></i></span>` : S.flash ? `<span class="dim">${esc(S.flash)}</span>` : "");
   put(root.querySelector("footer"), legend().split(/ {3,}/).map((h) => `<span>${esc(h).replace(/ (?=\S)/g, "&nbsp;")}</span>`).join(" "));
   if (S.setup) { kept.clear(); put(list, `<div class="page">${S.setup === "settings" ? settingsPage() : connectionPage()}</div>`); return; }
@@ -305,7 +309,8 @@ function clicked(event) {
   if (el) {
     const [id, a, b] = el.dataset.act.split(":");
     const row = rowEl && rows.find((r) => r.key === rowEl.dataset.row);
-    if (id === "session") session(guestOf(row));
+    if (id === "back") goBack();
+    else if (id === "session") session(guestOf(row));
     else if (id === "power") act(a);
     else if (id === "yes" || id === "no") Service.answer(id === "yes");
     else if (id === "range") { S.range = a; Service.look(); Service.changed(); }
@@ -346,14 +351,29 @@ export function mount(el, onWindow) {
   openWindow = onWindow;
   root.innerHTML = '<header></header><div class="status" aria-live="polite"></div><div class="list"></div><footer></footer>';
   list = root.querySelector(".list");
-  root.addEventListener("click", clicked);
-  root.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    const el = event.target.closest("[data-row]"), row = el && rows.find((r) => r.key === el.dataset.row);
+  // A right click, or a finger held on a row. iPhones have no event for that, and
+  // other phones send contextmenu too, and a click when the finger is lifted.
+  let held = false, finger = 0, from = null;
+  const lift = () => { clearTimeout(finger); from = null; };
+  const into = (target) => {
+    const el = target.closest("[data-row]"), row = el && rows.find((r) => r.key === el.dataset.row);
     if (!row || inPage() || S.setup) return;
     setCursor(row.key);
     session(guestOf(row) || (row.kind === "node" ? Service.nodeBy(row.name) : null));
+  };
+  root.addEventListener("pointerdown", (event) => {
+    lift();
+    held = false;
+    if (event.pointerType === "mouse") return;
+    if (inPage()) return hover(event);
+    if (event.target.closest("[data-act]")) return;
+    from = [event.clientX, event.clientY];
+    finger = setTimeout(() => { held = true; navigator.vibrate?.(12); into(event.target); }, 450);
   });
+  root.addEventListener("pointermove", (event) => { if (from && Math.hypot(event.clientX - from[0], event.clientY - from[1]) > 10) lift(); });
+  for (const type of ["pointerup", "pointercancel"]) root.addEventListener(type, lift);
+  root.addEventListener("click", (event) => { if (held) held = false; else clicked(event); });
+  root.addEventListener("contextmenu", (event) => { event.preventDefault(); if (!held) into(event.target); });
   root.addEventListener("pointermove", (event) => {
     if (event.pointerType === "mouse" && !inPage() && !S.setup) {
       const el = event.target.closest(".row.guest, .row.node");

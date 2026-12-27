@@ -10,7 +10,8 @@ import { THEMES, applyTheme } from "./themes.js";
 
 const $ = (q) => document.querySelector(q);
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const small = matchMedia("(max-width: 1000px)");
+// Too narrow for the panel beside the words. A phone on its side has the room.
+const small = matchMedia("(max-width: 760px), (max-width: 1000px) and (min-height: 560px)");
 
 // ---------------------------------------------------------------------- bar
 
@@ -50,7 +51,7 @@ showStars(__STARS__);
 })();
 
 const beats = [...document.querySelectorAll("[data-beat]")];
-$(".spaces").innerHTML = beats.map((b, i) => `<a href="#${b.id || (b.id = b.dataset.beat)}" aria-label="${b.querySelector("h1, h2").textContent}">${i + 1}</a>`).join("");
+$(".spaces").innerHTML = beats.map((b, i) => `<a href="#${b.id || (b.id = b.dataset.beat)}" aria-label="${b.querySelector("h1, h2").innerText}">${i + 1}</a>`).join("");
 
 const saved = (() => { try { return localStorage.getItem("theme"); } catch { return null; } })();
 function theme(id, keep) {
@@ -75,7 +76,7 @@ document.addEventListener("click", (event) => {
 // --------------------------------------------------------------- who drives
 
 const ghost = $(".ghost"), GONE = Symbol("someone took over");
-let turn = 0, driven = false, now = "";
+let turn = 0, driven = false, now = "", quiet = 0;
 
 // What the ghost is on: an element, or the guest's row it is in, and where from
 // its corner. The list moves under it, when an alert comes or goes above, and
@@ -88,7 +89,11 @@ function follow() {
   const base = aim.key ? body(aim.key) : aim.el.isConnected ? aim.el : null;
   if (base) {
     const r = base.getBoundingClientRect(), place = `translate(${Math.round(r.left + aim.x)}px, ${Math.round(r.top + aim.y)}px)`;
-    if (place !== aim.place) ghost.style.transform = aim.place = place;
+    if (place !== aim.place) {
+      ghost.style.transform = aim.place = place;
+      // Its words go to the left of it, unless that is off the page.
+      ghost.classList.toggle("flip", r.left + aim.x < 190);
+    }
   }
   requestAnimationFrame(follow);
 }
@@ -126,8 +131,9 @@ function hands(mine) {
     wait, say, to, press,
     async over(key) { say(""); await to(row(key)); Panel.point(key); await wait(260); },
     async click(el, words) { await to(el, 0.5); say(words); await press(); el?.click(); },
-    async right(key) { await this.over(key); say("right click"); await wait(420); await press(); Panel.session(Service.guestBy(key)); },
-    async left(key) { await this.over(key); say("click"); await press(); Panel.enter(key); say(""); },
+    // On a phone the window covers the row, and the ghost with it.
+    async right(key) { await this.over(key); say(Panel.touch ? "hold" : "right click"); await wait(420); await press(); Panel.session(Service.guestBy(key)); if (small.matches) { await wait(500); letGo(); } },
+    async left(key) { await this.over(key); say(Panel.touch ? "tap" : "click"); await press(); Panel.enter(key); say(""); },
     async type(text) { for (const c of text) { check(); Panel.search(S.filter + c); await wait(95); } },
     async list() { check(); Desk.closeWindow(); if (S.question) Service.answer(false); if (!S.open) Panel.setOpen(true); if (S.setup || S.selectedKey || S.filtering) { S.setup = S.filter = ""; S.filtering = false; Service.select(""); } await wait(still ? 0 : 260); },
   };
@@ -258,6 +264,8 @@ function act(name) {
   // Someone who took over keeps the panel at the top, and gets a section's
   // example when they scroll to one.
   if (name === "tour" && (driven || still)) { turn++; letGo(); if (!S.open) Panel.setOpen(true); return; }
+  // Brought here by a block of the skyline: the panel has what was asked for.
+  if (Date.now() < quiet) return;
   const mine = ++turn;
   ACTS[name](hands(mine)).then(letGo, (why) => { if (why !== GONE) throw why; });
 }
@@ -275,7 +283,16 @@ Service.onNews.fn = (message) => Desk.toast(message, () => { take(); Panel.setOp
 let wasOpen = false;
 Service.onChange(() => { if (S.open && !wasOpen) Desk.clearToasts(); wasOpen = S.open; });
 Service.start();
-Skyline.mount($(".skyline"), (key) => { take(); Panel.setOpen(true); Panel.enter(key); });
+// Beside the words, and under them where there is no room beside.
+if (small.matches) $(".hero").append($(".back"));
+Skyline.mount($(".skyline"), (key) => {
+  take();
+  Panel.setOpen(true);
+  Panel.enter(key);
+  if (!small.matches) return;
+  quiet = Date.now() + 1500;
+  scrollTo({ top: $(".hero").offsetTop + $(".hero").offsetHeight - $(".bar").offsetHeight, behavior: still ? "auto" : "smooth" });
+});
 Panel.onCursor.fn = Skyline.mark;
 
 for (const type of ["pointerdown", "wheel"]) panel.addEventListener(type, take, { passive: true });
