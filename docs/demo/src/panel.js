@@ -141,7 +141,7 @@ function setupKey(k) {
   if (k === "j" || k === "ArrowDown" || k === "k" || k === "ArrowUp") {
     S.settingKey = Settings.ALL[Math.max(0, Math.min(Settings.ALL.length - 1, at + (k === "j" || k === "ArrowDown" ? 1 : -1)))].key;
     Service.changed();
-    list.querySelector(".set.here")?.scrollIntoView({ block: "nearest" });
+    reveal(list.querySelector(".set.here"));
     return true;
   }
   if ((k === "h" || k === "ArrowLeft" || k === "l" || k === "ArrowRight" || k === "Enter") && def.kind !== "text") {
@@ -157,7 +157,15 @@ function move(by) {
   if (!stops.length) return;
   const at = stops.findIndex((r) => r.key === cursor);
   setCursor(stops[at < 0 ? 0 : Math.max(0, Math.min(stops.length - 1, at + by))].key);
-  list.querySelector('[data-row="' + CSS.escape(cursor) + '"]')?.scrollIntoView({ block: "nearest" });
+  reveal(kept.get(cursor));
+}
+
+/** Scrolls the panel to something in it. Only the panel: the page stays put. */
+export function reveal(el) {
+  if (!el || !list.contains(el)) return;
+  const box = list.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (r.top < box.top) list.scrollTop -= box.top - r.top;
+  else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom;
 }
 
 // ------------------------------------------------------------------ drawing

@@ -71,7 +71,7 @@ function hands(mine) {
   async function to(el, x = 0.4, y = 0.5) {
     check();
     if (!el) return;
-    el.scrollIntoView?.({ block: "nearest" });
+    Panel.reveal(el);
     const r = el.getBoundingClientRect();
     ghost.style.transform = `translate(${r.left + r.width * x}px, ${r.top + r.height * y}px)`;
     if (!still) ghost.classList.add("on");
@@ -257,4 +257,10 @@ addEventListener("keydown", (event) => {
 
 if (still || small.matches) Panel.setOpen(true);
 beats.forEach((b) => watch.observe(b));
+// The panel is under the headline there, and the words' line below both.
+if (small.matches) {
+  const top = () => { if (scrollY < 60) act("tour"); };
+  top();
+  addEventListener("scroll", top, { passive: true });
+}
 document.documentElement.classList.add("ready");
