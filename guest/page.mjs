@@ -3,7 +3,6 @@ import { RUNNING, guestKey } from "../cluster/cluster.mjs";
 import { levelFor, memoryReported } from "../cluster/health.mjs";
 import { formatBytes, formatPercent, formatUptimeLong, numberOf, textOf } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
-import { openRow } from "../console/web.mjs";
 import { powerActions, powerTaskFor, powerWords } from "../power/power.mjs";
 
 // The detail view is built from the per-guest status call when it has arrived,
@@ -99,10 +98,6 @@ export function buildGuestView(state) {
   }
 
   groups.push({ title: "RESOURCES", rows: meters })
-
-  // A session needs the guest to be running; its web page may be Proxmox's own.
-  groups.push({ title: "OPEN", rows: [openRow(key, guest.status === RUNNING
-    ? guest.type === "lxc" ? "Console" : config && config.windows ? "Remote desktop" : "SSH" : "")] })
 
   // Only for a guest the token may power. One row holding the buttons, so the
   // confirmation the panel draws under them belongs to the same row.

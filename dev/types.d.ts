@@ -158,7 +158,7 @@ interface Row {
   powerActions?: string[]
   /** Power row: the guest or node it belongs to, its buttons, and what is running. */
   guestKey?: string
-  actions?: { id: string; label: string; glyph?: string }[]
+  actions?: { id: string; label: string }[]
   pending?: string
   section?: string
   sectionTitle?: string

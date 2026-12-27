@@ -1,6 +1,5 @@
 // The web page a guest or node opens.
 import { normalizeHost } from "../core/address.mjs";
-import { glyphFor } from "../core/format.mjs";
 
 // The web UI's deep link for one guest. Proxmox encodes the tree selection in
 // the fragment; everything after the type/vmid pair is positional state the UI
@@ -52,13 +51,4 @@ export function normalizeWebUrl(value) {
   if (/^[a-z][a-z0-9+.-]*:\d+(?:[\/?#]|$)/i.test(url)) return "https://" + url;
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return "";
   return "https://" + url;
-}
-
-// The row of a page that leaves it: a session, named for what it is ("" when
-// there is none to open), and the web page.
-/** @param {string} key @param {string} session @returns {Row} */
-export function openRow(key, session) {
-  var actions = [{ id: "web", label: "Web page", glyph: glyphFor("web") }];
-  if (session !== "") actions.unshift({ id: "session", label: session, glyph: glyphFor(session === "Remote desktop" ? "rdp" : "terminal") });
-  return { kind: "open", key: key + "/open", actions: actions, selectable: false };
 }

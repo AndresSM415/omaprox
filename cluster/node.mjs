@@ -3,7 +3,6 @@ import { levelFor } from "./health.mjs";
 import { apiBase } from "../core/address.mjs";
 import { cleanText, formatBytes, formatPercent, formatUptimeLong, numberOf } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
-import { openRow } from "../console/web.mjs";
 import { nodePowerActions, powerTaskFor, powerWords } from "../power/power.mjs";
 import { wakeRow } from "../wake/wake.mjs";
 
@@ -70,8 +69,7 @@ export function buildNodeView(state) {
   }
 
   /** @type {{title: string, rows: Row[]}[]} */
-  var groups = [{ title: "RESOURCES", rows: meters },
-    { title: "OPEN", rows: [openRow("node/" + node.name, node.status === "online" ? "SSH" : "")] }]
+  var groups = [{ title: "RESOURCES", rows: meters }]
 
   // Only for a node the token may power, and only here: the overview offers
   // nothing for a node, since one press there would reach every guest on it.

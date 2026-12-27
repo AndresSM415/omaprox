@@ -1440,7 +1440,6 @@ Panel {
                     case "kv": return kvComponent
                     case "power": return powerComponent
                     case "setup": return setupComponent
-                    case "open": return openComponent
                     case "settings": return settingsComponent
                     }
                     return noteComponent
@@ -1483,6 +1482,5 @@ Panel {
   Component { id: noteComponent; NoteRow { panel: root } }
   Component { id: powerComponent; PowerRow { panel: root } }
   Component { id: setupComponent; SetupPage { panel: root } }
-  Component { id: openComponent; OpenRow { panel: root } }
   Component { id: settingsComponent; SettingsPage { panel: root } }
 }
