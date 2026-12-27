@@ -98,6 +98,8 @@ interface ModelState {
   consoleAddress?: string
   addressPinned?: boolean
   showTemplates?: boolean
+  /** Turned-off guests after the others (Cluster.listOrder). */
+  runningFirst?: boolean
   filter?: string
   emptyMessage?: string
   /** Guests and nodes past the per-response caps. */

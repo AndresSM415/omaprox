@@ -421,6 +421,7 @@ the few that are only there. It hot-reloads on save:
 | `memWarnPercent` | 90 | memory share that turns a light red |
 | `smoothMeters` | `On` | glide the CPU/memory bars between values instead of snapping |
 | `showRunningCount` | `On` | show the number of running guests beside the bar icon |
+| `runningFirst` | `Off` | list guests that are turned off after the others, at the end of their section. Off, they are in vmid order |
 | `showTemplates` | `Off` | templates never run, so they would be permanently dark rows |
 | `agentAddresses` | `Off` | read VM addresses from the guest agent; `PVEAuditor` is enough on Proxmox 9, Proxmox 8 also needs `VM.Monitor` |
 | `addresses` | — | per-vmid address overrides, keyed by vmid as a string — usually unnecessary, since the console prompts for and remembers an address itself the first time it needs one |

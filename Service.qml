@@ -210,6 +210,7 @@ Item {
   readonly property real memClear: Math.max(0, memWarn - Health.ALARM_CLEAR_BAND)
   readonly property bool showRunningCount: boolSetting("showRunningCount", true)
   readonly property bool showTemplates: boolSetting("showTemplates", false)
+  readonly property bool runningFirst: boolSetting("runningFirst", false)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
   // What the agents said goes when they are not to be asked any more.
@@ -309,6 +310,7 @@ Item {
       thresholds: { memWarn: memWarn, memClear: memClear },
       alarmMemo: alarmMemo,
       showTemplates: showTemplates,
+      runningFirst: runningFirst,
       filter: "",
       guestsLeftOut: guestsLeftOut,
       nodesLeftOut: nodesLeftOut,

@@ -1,4 +1,5 @@
 // The filter, which reaches every guest from anywhere.
+import { listOrder } from "../cluster/cluster.mjs";
 import { guestRow } from "../cluster/overview.mjs";
 import { flatten } from "../core/rows.mjs";
 
@@ -17,8 +18,9 @@ export function matchesFilter(row, filter) {
 export function buildSearch(state) {
   /** @type {Row[]} */
   var matched = []
-  for (var i = 0; i < state.guests.length; i++) {
-    var row = guestRow(state.guests[i], state)
+  var guests = listOrder(state.guests, state.runningFirst)
+  for (var i = 0; i < guests.length; i++) {
+    var row = guestRow(guests[i], state)
     if (matchesFilter(row, state.filter)) matched.push(row)
   }
 

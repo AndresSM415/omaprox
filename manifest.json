@@ -39,6 +39,7 @@
       "memWarnPercent": 90,
       "smoothMeters": "On",
       "showRunningCount": "On",
+      "runningFirst": "Off",
       "showTemplates": "Off",
       "agentAddresses": "Off"
     },
@@ -147,6 +148,17 @@
           "On"
         ],
         "defaultValue": "On"
+      },
+      {
+        "key": "runningFirst",
+        "type": "enum",
+        "label": "Running guests first",
+        "description": "Lists guests that are turned off after the others, at the end of their section. Off, every section is in vmid order.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "Off"
       },
       {
         "key": "showTemplates",

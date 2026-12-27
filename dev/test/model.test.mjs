@@ -194,6 +194,16 @@ test("the caps hold while a response is read: past the cut, records are never bu
   assert.equal(result.items[1999].vmid, 2000);
 });
 
+test("runningFirst: turned-off guests go last in their section and in a search, the rest stays put", () => {
+  const guests = [[101, "lxc", "stopped"], [102, "lxc", "running"], [103, "lxc", "paused"], [104, "lxc", "running"], [201, "qemu", "stopped"], [202, "qemu", "running"]]
+    .map(([vmid, type, status]) => guest({ vmid, type, status, name: "g" + vmid }));
+  const order = (over) => plain(Views.buildRows(state({ guests, ...over })).filter((r) => r.kind === "guest" && !r.key.startsWith("alert/")).map((r) => r.vmid));
+  assert.deepEqual(order({}), [101, 102, 103, 104, 201, 202]);
+  assert.deepEqual(order({ runningFirst: true }), [102, 103, 104, 101, 202, 201]);
+  assert.deepEqual(order({ runningFirst: true, filter: "g" }), [102, 103, 104, 202, 101, 201]);
+  assert.deepEqual(guests.map((g) => g.vmid), [101, 102, 103, 104, 201, 202], "the guests themselves are left as they are");
+});
+
 test("the caps keep the lowest entries whatever order the response uses", () => {
   // Descending is the worst case for the selection: every guest is lower than
   // the last one kept, so each is built, but no more than 4000 are ever held.

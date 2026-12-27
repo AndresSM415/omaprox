@@ -13,6 +13,8 @@ export var GROUPS = [
       help: "Guests and hosts using more than this need attention." },
     { key: "showRunningCount", label: "Running count on the bar", kind: "switch", fallback: true,
       help: "The number of running guests, beside the icon." },
+    { key: "runningFirst", label: "Running guests first", kind: "switch", fallback: false,
+      help: "Guests that are turned off go to the end of their section." },
     { key: "showTemplates", label: "Show templates", kind: "switch", fallback: false,
       help: "Frozen guests that Proxmox copies new ones from. They never run." },
     { key: "smoothMeters", label: "Smooth meters", kind: "switch", fallback: true,

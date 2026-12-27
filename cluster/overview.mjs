@@ -1,5 +1,5 @@
 // The overview: what needs attention, nodes, containers, machines.
-import { MAX_GUESTS, MAX_NODES, RUNNING, guestKey } from "./cluster.mjs";
+import { MAX_GUESTS, MAX_NODES, RUNNING, guestKey, listOrder } from "./cluster.mjs";
 import { guestHealth, levelFor, memoryReported, nodeHealth } from "./health.mjs";
 import { formatPercent, formatUptime, glyphFor, shortBytes } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
@@ -110,8 +110,9 @@ export function buildOverview(state) {
   /** @type {Row[]} */
   var attention = []
 
-  for (i = 0; i < state.guests.length; i++) {
-    var row = guestRow(state.guests[i], state)
+  var guests = listOrder(state.guests, state.runningFirst)
+  for (i = 0; i < guests.length; i++) {
+    var row = guestRow(guests[i], state)
     if (row.alarming) {
       // A copy, so editing the alert row's trailing text cannot also rewrite
       // the same guest's row further down the list.

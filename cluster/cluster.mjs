@@ -166,6 +166,16 @@ export function splitResources(raw, options) {
   }
 }
 
+// The guests as they are listed: in vmid order, or with the runningFirst setting
+// the ones that are turned off after all the others, in vmid order on both
+// sides. Only the list is ordered this way; which guests a cut keeps is not.
+/** @param {Guest[]} guests @param {boolean} [runningFirst] @returns {Guest[]} */
+export function listOrder(guests, runningFirst) {
+  if (!runningFirst) return guests
+  var off = function(/** @type {Guest} */ g) { return g.status === STOPPED }
+  return guests.filter(function(g) { return !off(g) }).concat(guests.filter(off))
+}
+
 // How many guests are running, for the bar icon's count.
 /** @param {Guest[]} guests @returns {number} */
 export function runningCount(guests) {
