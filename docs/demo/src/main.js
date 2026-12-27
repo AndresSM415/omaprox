@@ -27,6 +27,28 @@ const clock = () => { $("time").textContent = new Date().toLocaleString("en-GB",
 clock();
 setInterval(clock, 15000);
 
+// The stars on GitHub: what the build knew, then what GitHub says now. Asked for
+// once a visit, since it answers an address only so many times an hour.
+function showStars(n) {
+  if (!Number.isInteger(n) || n < 1) return;
+  const short = n < 1000 ? String(n) : (Math.floor(n / 100) / 10) + "k";
+  $(".stars").innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.1 4.5 4.9.6-3.6 3.4.9 4.9L8 11.9l-4.3 2.4.9-4.9L1 6l4.9-.6z"/></svg>${short}`;
+  $(".stars").hidden = false;
+  $(".github").setAttribute("aria-label", `GitHub, ${n} ${n === 1 ? "star" : "stars"}`);
+}
+showStars(__STARS__);
+(async () => {
+  try {
+    let n = Number(sessionStorage.getItem("stars"));
+    if (!n) {
+      const answer = await fetch("https://api.github.com/repos/AndresSM415/omaprox", { signal: AbortSignal.timeout(5000) });
+      n = answer.ok ? (await answer.json()).stargazers_count : 0;
+      if (Number.isInteger(n)) sessionStorage.setItem("stars", String(n));
+    }
+    showStars(n);
+  } catch { /* the number from the build stays */ }
+})();
+
 const beats = [...document.querySelectorAll("[data-beat]")];
 $(".spaces").innerHTML = beats.map((b, i) => `<a href="#${b.id || (b.id = b.dataset.beat)}" aria-label="${b.querySelector("h1, h2").textContent}">${i + 1}</a>`).join("");
 

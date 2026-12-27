@@ -44,6 +44,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .spaces a { width: 24px; line-height: var(--bar); text-align: center; }
 .spaces a[aria-current="true"] { color: var(--accent); font-weight: 700; }
 .tray { justify-self: end; gap: 18px; height: 100%; }
+.github { display: flex; align-items: center; gap: 8px; }
+.stars:not([hidden]) { display: flex; align-items: center; gap: 4px; color: var(--soft); }
+.stars svg { width: 12px; height: 12px; fill: var(--accent); }
+.github:hover .stars { color: var(--bright); }
 .themes-button { color: var(--dim); height: 100%; }
 .omaprox { position: relative; height: 100%; display: flex; align-items: center; gap: 0.5em; padding: 0 8px; color: var(--soft); }
 .omaprox .mark { width: 17px; height: 17px; }
