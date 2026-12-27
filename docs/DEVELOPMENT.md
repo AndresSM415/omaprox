@@ -252,8 +252,10 @@ Things that cost time here, recorded so they do not cost it twice:
 cd dev && npm ci && npm run check
 ```
 
-CI runs the same on every push (`.github/workflows/checks.yml`). Everything
-lives in `dev/`: nothing there is part of the plugin or runs inside the shell,
+GitHub runs the same on every pull request and every commit pushed
+(`.github/workflows/checks.yml`): once on Ubuntu, and once on Arch with FreeRDP
+and a translated system, where it also runs `omarchy plugin validate` and
+`dev/lint-qml.sh`. Everything lives in `dev/`: nothing there is part of the plugin or runs inside the shell,
 and the plugin itself is still the checkout, with nothing built.
 
 - **`npm run typecheck`** — TypeScript checks every module in place, strict,
@@ -266,6 +268,10 @@ and the plugin itself is still the checkout, with nothing built.
   0.3.0 to 0.3.4. Every module must also parse as ES2017, because object spread
   stops a file loading at all (measured on Qt 6.11 and 6.12).
 - **`npm run check:sh`** — `bash -n` on the helpers in `bin/`.
+- **`dev/lint-qml.sh`** — Qt's own parser over the QML. Not part of `check`,
+  because it needs Qt 6's `qmllint` and Omarchy's shell. It looks for
+  `[syntax]`: qmllint calls a file that cannot load a *warning*, so counting its
+  errors finds nothing.
 - **`npm test`** — `node --test` over `dev/test/`. The tests import the modules
   as they ship.
 
