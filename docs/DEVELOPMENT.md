@@ -347,6 +347,7 @@ core/           address, transport, files and format modules; Request.qml, one
                 request slot; LocalFiles.qml, the token file and the stores
 cluster/        the cluster-wide answer, health, the overview, a node's page
 guest/          a guest's config and its own page
+history/        the graphs on a page, History.qml (Pve.history)
 notify/         what went down between two answers, Notices.qml (Pve.notices)
 power/          permissions, the actions, PowerActions.qml (Pve.power), its row
 wake/           Wake-on-LAN, HostWake.qml (Pve.wake)

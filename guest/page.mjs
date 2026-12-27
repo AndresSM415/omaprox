@@ -98,6 +98,8 @@ export function buildGuestView(state) {
   }
 
   groups.push({ title: "RESOURCES", rows: meters })
+  if (state.graphs && !guest.template)
+    groups.push({ title: "HISTORY", rows: [{ kind: "history", key: key + "/history", selectable: false }] })
 
   // Only for a guest the token may power. One row holding the buttons, so the
   // confirmation the panel draws under them belongs to the same row.

@@ -20,6 +20,12 @@ export var GROUPS = [
     { key: "smoothMeters", label: "Smooth meters", kind: "switch", fallback: true,
       help: "Meters glide to a new value instead of jumping." }
   ] },
+  { title: "GRAPHS", rows: [
+    { key: "graphs", label: "Show", kind: "pick", fallback: "CPU and memory", options: ["Off", "CPU and memory", "All"], names: { "Off": "off", "CPU and memory": "CPU, memory", "All": "all" },
+      help: "On the page of a guest or a host. All adds the network and the disks." },
+    { key: "graphRange", label: "Start with the last", kind: "pick", fallback: "Hour", options: ["Hour", "Day", "Week"], names: { "Hour": "hour", "Day": "day", "Week": "week" },
+      help: "The buttons on the page, or g, change it while you look." }
+  ] },
   { title: "WARNINGS", rows: [
     { key: "notifications", label: "Desktop notifications", kind: "switch", fallback: true,
       help: "When a guest or host goes down or storage fills up, while this panel is closed." },
@@ -43,6 +49,9 @@ export var GROUPS = [
 /** @type {Setting[]} */
 export var ALL = GROUPS.reduce(function(all, g) { return all.concat(g.rows) }, /** @type {Setting[]} */ ([]));
 
+/** @param {string} key @returns {Setting} */
+export function byKey(key) { return ALL.filter(function(s) { return s.key === key })[0] }
+
 // What a setting is now, as the page shows it: a number, a name or on and off.
 // Read the way the service reads it, so the page never shows what is not in use.
 /** @param {Setting} def @param {any} settings @returns {any} */
@@ -51,6 +60,7 @@ export function current(def, settings) {
   if (raw === undefined || raw === null || typeof raw === "object") return def.fallback;
   if (def.kind === "switch") return typeof raw === "boolean" ? raw : /^(on|true|yes|1)$/i.test(String(raw));
   if (typeof def.fallback === "number") { var n = parseInt(String(raw), 10); return isFinite(n) ? Math.max(def.min || 0, Math.min(def.max || n, n)) : def.fallback; }
+  if (def.kind === "pick") return (def.options || []).indexOf(raw) >= 0 ? raw : def.fallback;
   return String(raw).trim() || def.fallback;
 }
 

@@ -36,6 +36,8 @@
       "lxcConsoleCommand": "",
       "vmConsoleCommand": "",
       "rdpCommand": "",
+      "graphs": "CPU and memory",
+      "graphRange": "Hour",
       "notifications": "On",
       "memWarnPercent": 90,
       "storageWarnPercent": 85,
@@ -119,6 +121,30 @@
         "label": "Windows VM console command",
         "description": "Runs in a floating terminal, with any client you like. Same placeholders. Blank opens xfreerdp3 without a terminal, and asks for the credentials once.",
         "defaultValue": ""
+      },
+      {
+        "key": "graphs",
+        "type": "enum",
+        "label": "Graphs on a page",
+        "description": "History on the page of a guest or a host. All adds the network and the disks to CPU and memory.",
+        "options": [
+          "Off",
+          "CPU and memory",
+          "All"
+        ],
+        "defaultValue": "CPU and memory"
+      },
+      {
+        "key": "graphRange",
+        "type": "enum",
+        "label": "Graphs start with the last",
+        "description": "How far back the graphs go when a page opens. The buttons on the page change it while you look.",
+        "options": [
+          "Hour",
+          "Day",
+          "Week"
+        ],
+        "defaultValue": "Hour"
       },
       {
         "key": "notifications",

@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import "core"
 import "console"
+import "history"
 import "notify"
 import "power"
 import "wake"
@@ -16,6 +17,7 @@ import "cluster/health.mjs" as Health
 import "cluster/node.mjs" as NodePage
 import "guest/config.mjs" as GuestConfig
 import "console/console.mjs" as Console
+import "settings/settings.mjs" as Settings
 
 // Everything stateful for Omaprox: credentials, the poll and the per-guest
 // detail fetches here, and power, wake and consoles in their own folders, as
@@ -110,6 +112,7 @@ Item {
   readonly property LocalFiles files: LocalFiles { service: root }
   readonly property Setup setup: Setup { service: root }
   readonly property Notices notices: Notices { service: root }
+  readonly property History history: History { service: root }
 
   // --- reach ---------------------------------------------------------------
   // Polls in a row that found nobody at the host's address. One can be a blip;
@@ -218,6 +221,9 @@ Item {
   readonly property bool showTemplates: boolSetting("showTemplates", false)
   readonly property bool runningFirst: boolSetting("runningFirst", false)
   readonly property bool hideStopped: boolSetting("hideStopped", false)
+  // Which graphs a page has, and how far back they go at first.
+  readonly property string graphs: Settings.current(Settings.byKey("graphs"), settings)
+  readonly property string graphRange: Settings.current(Settings.byKey("graphRange"), settings)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
   // What the agents said goes when they are not to be asked any more.
@@ -319,6 +325,7 @@ Item {
       showTemplates: showTemplates,
       runningFirst: runningFirst,
       hideStopped: hideStopped,
+      graphs: graphs !== "Off",
       filter: "",
       guestsLeftOut: guestsLeftOut,
       nodesLeftOut: nodesLeftOut,
@@ -435,6 +442,7 @@ Item {
     root.nodesLeftOut = 0
     root.power.forget()
     root.notices.forget()
+    root.history.forget()
   }
 
   function refresh() {
@@ -599,6 +607,7 @@ Item {
     if (selectedNode) refreshNodeStatus()
     else refreshGuestStatus()
     root.power.refreshSelected()
+    root.history.look()
   }
 
   function refreshNodeStatus() {
@@ -714,7 +723,7 @@ Item {
     repeat: true
     running: root.refreshing || root.statusRefreshing
     onTriggered: {
-      var slots = [clusterReq, statusReq, configReq, agentReq].concat(root.power.requests, root.wake.requests)
+      var slots = [clusterReq, statusReq, configReq, agentReq].concat(root.power.requests, root.wake.requests, root.history.requests)
       for (var i = 0; i < slots.length; i++) if (slots[i].running) slots[i].running = false
       root.refreshing = false
       root.statusRefreshing = false

@@ -70,6 +70,8 @@ export function buildNodeView(state) {
 
   /** @type {{title: string, rows: Row[]}[]} */
   var groups = [{ title: "RESOURCES", rows: meters }]
+  if (state.graphs && !(state.wake && state.wake.name === node.name))
+    groups.push({ title: "HISTORY", rows: [{ kind: "history", key: "node/" + node.name + "/history", selectable: false }] })
 
   // Only for a node the token may power, and only here: the overview offers
   // nothing for a node, since one press there would reach every guest on it.

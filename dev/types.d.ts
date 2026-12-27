@@ -51,6 +51,35 @@ interface NotifyState {
   told: Record<string, number>
 }
 
+/** How far back graphs can go (History.RANGES). */
+interface HistoryRange {
+  frame: string
+  seconds: number
+  points: number
+  freshMs: number
+  from: string
+}
+
+/** One thing that can be drawn, and how to read it off a sample. */
+interface ChartKind {
+  id: string
+  title: string
+  scale: string
+  /** Only with the setting on All. */
+  extra: boolean
+  lines: { label: string; of: (sample: any) => number | null }[]
+}
+
+/** One measure over time, ready to draw. */
+interface Chart {
+  id: string
+  title: string
+  bytes: boolean
+  top: number
+  peak: number
+  lines: { label: string; points: (number | null)[] }[]
+}
+
 /** Something that went wrong between two answers. */
 interface NewsItem {
   /** guest | node | storage | host */
@@ -136,6 +165,8 @@ interface ModelState {
   /** Guests that are off left out of the overview. */
   hideStopped?: boolean
   storages?: Storage[]
+  /** Whether a page has graphs (history/). */
+  graphs?: boolean
   filter?: string
   emptyMessage?: string
   /** Guests and nodes past the per-response caps. */

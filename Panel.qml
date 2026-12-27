@@ -14,8 +14,10 @@ import "views.mjs" as Views
 import "."
 import "cluster"
 import "console"
+import "history"
 import "power"
 import "settings"
+import "history/history.mjs" as Graphs
 import "settings/settings.mjs" as Settings
 import "setup"
 import "ui"
@@ -1055,7 +1057,7 @@ Panel {
     // three-quarters empty. `list.contentHeight` is the sum of the delegate
     // heights and does not depend on how tall the view is, so this does not
     // feed back into itself; past the cap the list scrolls instead.
-    contentHeight: panel.fittedContentHeight(content.item ? content.item.wantedHeight : 0, Style.space(760))
+    contentHeight: panel.fittedContentHeight(content.item ? content.item.wantedHeight : 0, Style.space(root.cursorMeaningful ? 760 : 980))
 
     // While pinned, hand the rest of the screen back to whatever is under it.
     //
@@ -1111,6 +1113,7 @@ Panel {
           if (root.inSetup) { if (dx !== 0) root.setupKey(dx > 0 ? "2" : "1"); return }
           if (!root.cursorMeaningful) {
             if (dx < 0) root.goBack()
+            else if (dy !== 0) list.scrollBy(dy * Style.space(60))
             return
           }
           if (!root.cursorActive) { root.cursorActive = true; root.holdCursor(); return }
@@ -1172,6 +1175,7 @@ Panel {
           else if (t === "c") root.copyCurrent()
           else if (t === "F") root.resetGuest()
           else if (t === "p") root.togglePin()
+          else if (t === "g" && Pve.graphs !== "Off") { if (root.inGuest || root.inNode) Pve.history.range = Graphs.nextRange(Pve.history.range) }
           else if (t === "e") Pve.setup.open(false)
           else if (t === "s" || t === "R" || t === "z") root.powerKey(t)
         }
@@ -1336,11 +1340,12 @@ Panel {
             // Proxmox UI would be describing the behaviour it replaced.
             // No "j/k move" in a detail view: it does nothing there now, and a
             // legend is a promise about which keys work.
-            if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + "   r refresh"
+            var graph = Pve.graphs !== "Off" ? "   g hour/day/week" : ""
+            if (root.inNode) return "h back   t console   o web   c copy" + root.powerLegend() + graph + "   r refresh"
             if (root.inGuest && !Pve.selectedGuest) return "h back   r refresh"
             if (root.inGuest) {
               return "h back   t console   o web   c copy"
-                + (root.canReset ? "   F reset" : "") + root.powerLegend() + "   r refresh"
+                + (root.canReset ? "   F reset" : "") + root.powerLegend() + graph + "   r refresh"
             }
             // F works from the list too — it acts on the guest under the cursor —
             // so the overview has to say so rather than leaving it a key you only
@@ -1389,6 +1394,10 @@ Panel {
               var y = Math.min(top - Style.space(84), Math.max(list.contentY, lowest))
               list.contentY = Math.max(list.originY, Math.min(y, list.originY + list.contentHeight - list.height))
             }
+          }
+          // A page has no cursor to scroll it.
+          function scrollBy(by) {
+            contentY = Math.max(originY, Math.min(contentY + by, originY + Math.max(0, contentHeight - height)))
           }
           function keepCurrentVisible() {
             if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
@@ -1455,6 +1464,7 @@ Panel {
                     case "meter": return meterComponent
                     case "kv": return kvComponent
                     case "power": return powerComponent
+                    case "history": return historyComponent
                     case "setup": return setupComponent
                     case "settings": return settingsComponent
                     }
@@ -1497,6 +1507,7 @@ Panel {
   Component { id: kvComponent; KvRow { panel: root } }
   Component { id: noteComponent; NoteRow { panel: root } }
   Component { id: powerComponent; PowerRow { panel: root } }
+  Component { id: historyComponent; HistoryRow { panel: root } }
   Component { id: setupComponent; SetupPage { panel: root } }
   Component { id: settingsComponent; SettingsPage { panel: root } }
 }

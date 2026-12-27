@@ -138,7 +138,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 
 | Key | Action |
 |---|---|
-| `j` / `k`, arrows | move the cursor |
+| `j` / `k`, arrows | move the cursor; on a page, scroll it |
 | `l` / Enter | open a guest's stats; on a node, the web UI |
 | `h` / Escape | back out one level, then close the panel |
 | `t` | console — terminal for a node or Linux guest, remote desktop for Windows |
@@ -147,6 +147,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `s` | start a stopped guest, or shut down a running one (asks first) — only with [power actions](#power-actions) |
 | `R` | reboot (asks first) — only with power actions |
 | `z` | in a VM's view: suspend (asks first) or resume — only with power actions |
+| `g` | on a guest's or node's page: graphs of the last hour, day or week |
 | `/` | search by name, vmid, node, OS or tag; `#web` finds only the tag |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
 | `r` | refresh now |
@@ -179,6 +180,18 @@ it where it is. See `docs/PIN_FEATURE_HANDOFF.md`.
 well in monochrome themes: filled = running, hollow ring = stopped, dimmed =
 paused, red = something needs attention — a running guest over its memory
 threshold, a node offline, or a stopped guest with autostart on.
+
+## Graphs
+
+The page of a guest or node shows how its CPU and memory went over the last
+hour, day or week. Switch with the buttons or `g`, and point at a graph to read
+the figures at that moment. Each graph has its own scale, written at its top
+left. A gap is time nothing was recorded: the guest was off.
+
+These are the figures Proxmox keeps anyway. They are only asked for while such a
+page is open. A VM that does not report its memory (no balloon driver) has no
+memory graph. The settings add the network and the disks, or turn the graphs
+off.
 
 ## Notifications
 
@@ -435,6 +448,8 @@ the few that are only there. It hot-reloads on save:
 | `lxcConsoleCommand` | `ssh -t {nodeUser}@{node} pct enter {vmid}` | container console, runs in a floating terminal |
 | `vmConsoleCommand` | `ssh -t {guestUser}@{address}` | Linux VM console, runs in a floating terminal |
 | `rdpCommand` | `xfreerdp3 /v:{address} /dynamic-resolution +clipboard` | Windows console, run in a floating terminal. Yours may start any client; FreeRDP is only needed without one |
+| `graphs` | `CPU and memory` | graphs on the page of a guest or node: `Off`, `CPU and memory`, or `All`, which adds the network and the disks |
+| `graphRange` | `Hour` | how far back they go when a page opens: `Hour`, `Day` or `Week` |
 | `notifications` | `On` | a desktop message when something goes down while the panel is closed (see [Notifications](#notifications)) |
 | `memWarnPercent` | 90 | memory share that turns a light red |
 | `storageWarnPercent` | 85 | storage fuller than this is listed under *Needs attention*; `0` turns it off |
