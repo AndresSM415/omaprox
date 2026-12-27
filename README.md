@@ -63,8 +63,8 @@ Nothing is saved until Proxmox has accepted the token, over a connection that
 its certificate proves is yours. The token goes to `~/.config/omaprox/token`,
 readable only by you, and the certificate next to it.
 
-Press `e` in the panel to come back: to add or take away the power buttons, or
-to connect to another Proxmox. The one in use stays until the new one works.
+Press `e`, then Tab, to come back: to add or take away the power buttons, or to
+connect to another Proxmox. The one in use stays until the new one works.
 
 The rest of this section does the same by hand.
 
@@ -150,7 +150,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `/` | search by name, vmid, node or OS |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
 | `r` | refresh now |
-| `e` | setup: what the token may do, another Proxmox, and the settings |
+| `e` | the settings, and a Tab further what the token may do, or another Proxmox |
 | `Tab` | move to the next bar panel |
 
 The panel keeps polling on its own schedule while it is open. Rows update in
@@ -206,7 +206,7 @@ read-only token, the panel stays exactly as described above.
 
 ### Set it up
 
-Press `e` in the panel, choose *Power buttons*, and it gives you the commands
+Press `e`, then Tab, choose *Power buttons*, and it gives you the commands
 for your token. By hand, these are three separate rights, each optional. All of these run **on the Proxmox host**.
 
 **Guests** — start, shut down, reboot, suspend and resume:
@@ -396,8 +396,8 @@ Placement:
 omarchy bar move io.github.andressm415.omaprox --section right
 ```
 
-The settings people change are in the panel: press `e`, then Tab. A change is
-saved as you make it.
+The settings people change are in the panel: press `e`. A change is saved as you
+make it.
 
 They live in the widget's entry in `~/.config/omarchy/shell.json`, together with
 the few that are only there. It hot-reloads on save:

@@ -15,7 +15,7 @@ Row {
   spacing: Style.space(8)
 
   Repeater {
-    model: [{ id: "connection", label: "Connection" }, { id: "settings", label: "Settings" }]
+    model: [{ id: "settings", label: "Settings" }, { id: "connection", label: "Connection" }]
     delegate: Rectangle {
       id: tab
       required property var modelData

@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import "../core/address.mjs" as Address
+import "../settings/settings.mjs" as Settings
 import "setup.mjs" as Steps
 
 // Connecting to a Proxmox, or changing what the token may do: what has been
@@ -94,13 +95,14 @@ Item {
     if (stop()) say("Stopped. Nothing was changed", false)
   }
 
-  // Opens on what is saved. With `anew`, on a form for another connection,
-  // which keeps the address: most often it is only the token that changes.
+  // Opens on the settings; what the token may do is a tab further. With `anew`,
+  // it opens on a form for another connection, which keeps the address: most
+  // often it is only the token that changes.
   function open(anew) {
     setup.editing = true
     setup.begun = false
-    setup.tab = "connection"
-    setup.settingKey = ""
+    setup.tab = anew ? "connection" : "settings"
+    setup.settingKey = Settings.ALL[0].key
     setup.replacing = !!anew
     setup.onlyCa = false
     setup.field = ""
@@ -228,7 +230,7 @@ Item {
       setup.replacing = false
       setup.forgetForm()
       service.files.check()
-      service.flashStatus(!may && wanted ? "Connected, but the token has no power buttons yet. Press e to add them"
+      service.flashStatus(!may && wanted ? "Connected, but the token has no power buttons yet. Press e, then Tab, to add them"
         : may ? "Connected, with the power buttons" : "Connected")
     }
   }

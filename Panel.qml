@@ -240,7 +240,6 @@ Panel {
     Pve.setup.say("", false)
     Pve.setup.field = ""
     Pve.setup.tab = name
-    if (name === "settings" && Pve.setup.settingKey === "") Pve.setup.settingKey = Settings.ALL[0].key
     takeKeys()
   }
 
@@ -1342,7 +1341,7 @@ Panel {
             return "j/k move   ⏎ stats   t console   o web"
               + (root.canReset ? "   F reset" : "")
               + (Pve.power.guestCount > 0 ? "   s start/stop   R reboot" : "") + "   / search"
-              + "   p pin   e setup   r refresh"
+              + "   p pin   e settings   r refresh"
           }
           color: root.dim
           font.family: root.fontFamily
