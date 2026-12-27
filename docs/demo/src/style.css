@@ -111,8 +111,9 @@ li b { color: var(--bright); }
 .skyline .busy { animation: busy 0.7s ease-in-out infinite alternate; }
 @keyframes busy { to { opacity: 0.35; } }
 .roof { fill: color-mix(in srgb, var(--c) 86%, var(--bg)); }
-.left { fill: color-mix(in srgb, var(--c) 48%, var(--bg)); }
-.right { fill: color-mix(in srgb, var(--c) 28%, var(--bg)); }
+.skyline stop { transition: stop-color 0.5s; }
+.left { stop-color: color-mix(in srgb, var(--c) 48%, var(--bg)); }
+.right { stop-color: color-mix(in srgb, var(--c) 28%, var(--bg)); }
 .skyline .marked .roof { fill: var(--bright); }
 .tag { opacity: 0; pointer-events: none; }
 .tag.on { opacity: 1; }
