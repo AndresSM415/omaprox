@@ -72,7 +72,7 @@ export function topOf(scale, most) {
 // What Proxmox answered, as charts of evenly spaced points, oldest first. Null
 // where nothing was recorded: the guest was off, or did not exist yet. That
 // stays a gap, since a line across it would be made up.
-/** @param {unknown} data @param {{isNode: boolean, isVm: boolean, range: string, show: string}} want @returns {{end: number, step: number, charts: Chart[]}} */
+/** @param {unknown} data @param {{isNode: boolean, isVm: boolean, range: string, show: string}} want @returns {{end: number, step: number, off: boolean[], charts: Chart[]}} */
 export function buildCharts(data, want) {
   var range = RANGES[want.range], end = 0, i
   /** @type {any[]} */
@@ -84,7 +84,7 @@ export function buildCharts(data, want) {
     samples.push(s)
     end = Math.max(end, numberOf(s.time))
   }
-  if (samples.length < 2 || !range) return { end: end, step: 0, charts: [] }
+  if (samples.length < 2 || !range) return { end: end, step: 0, off: [], charts: [] }
 
   // Points no closer together than the samples are, or every other would be empty.
   var apart = range.seconds
@@ -94,6 +94,18 @@ export function buildCharts(data, want) {
   }
   var step = Math.max(range.seconds / range.points, apart)
   var count = Math.max(2, Math.floor(range.seconds / step))
+
+  // Where it was off, for any part of a point: averaged with the rest, a stop
+  // shorter than a point would leave no trace. Proxmox answers with an entry that
+  // holds only the time. The newest can be one that is not in yet.
+  /** @type {boolean[]} */
+  var off = []
+  for (i = 0; i < count; i++) off.push(false)
+  samples.forEach(function(sample, n) {
+    if (read(sample, "cpu") !== null || (n === samples.length - 1 && read(samples[n - 1], "cpu") !== null)) return
+    var at = count - 1 - Math.floor((end - numberOf(sample.time)) / step)
+    if (at >= 0 && at < count) off[at] = true
+  })
 
   /** @type {Chart[]} */
   var charts = []
@@ -125,7 +137,21 @@ export function buildCharts(data, want) {
     if (kind.id === "mem" && want.isVm && known.filter(function(v) { return Number(v) >= 0.999 }).length * 2 > known.length) return
     if (any) charts.push({ id: kind.id, title: kind.title, bytes: kind.scale === "bytes", top: topOf(kind.scale, most), peak: most, lines: lines })
   })
-  return { end: end, step: step, charts: charts }
+  return { end: end, step: step, off: off, charts: charts }
+}
+
+// The stretches it was off, as [from, to] between 0 and 1.
+/** @param {boolean[]} off @returns {[number, number][]} */
+export function offBands(off) {
+  /** @type {[number, number][]} */
+  var out = []
+  var wide = Math.max(1, off.length - 1), since = -1
+  for (var i = 0; i <= off.length; i++) {
+    if (i < off.length && off[i]) { if (since < 0) since = i; continue }
+    if (since >= 0) out.push([Math.max(0, (since - 0.5) / wide), Math.min(1, (i - 0.5) / wide)])
+    since = -1
+  }
+  return out
 }
 
 // The last point that was recorded, or null.

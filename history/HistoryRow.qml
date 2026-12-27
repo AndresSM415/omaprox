@@ -21,6 +21,17 @@ Item {
   readonly property int at: area.containsMouse && points > 0
     ? Math.max(0, Math.min(points - 1, Math.round(area.mouseX / Math.max(1, area.width) * (points - 1)))) : -1
 
+  // The time the mouse is on. A point stands for the time up to it, which is a
+  // minute in an hour's graph and an hour in a week's.
+  function when() {
+    if (at < 0 || !shown) return ""
+    var to = (shown.end - (points - 1 - at) * shown.step) * 1000, long = shown.step >= 300
+    var from = new Date(long ? to - shown.step * 1000 : to)
+    return Qt.formatDateTime(from, shown.range === "Week" ? "ddd d MMM, HH:mm" : "ddd HH:mm")
+      + (long ? "\u2013" + Qt.formatDateTime(new Date(to), "HH:mm") : "")
+      + (!shown.off[at] ? "" : charts[0].lines[0].points[at] === null ? "  ·  off" : "  ·  partly off")
+  }
+
   implicitHeight: body.implicitHeight + Style.spacing.lg
 
   Column {
@@ -83,6 +94,7 @@ Item {
             panel: entry.panel
             spec: modelData
             width: drawn.width
+            off: entry.shown ? entry.shown.off : []
             at: entry.at
           }
         }
@@ -103,8 +115,7 @@ Item {
             visible: entry.at >= 0
             anchors.horizontalCenter: parent.horizontalCenter
             textFormat: Text.PlainText
-            text: entry.at < 0 || !entry.shown ? ""
-              : Qt.formatDateTime(new Date((entry.shown.end - (entry.points - 1 - entry.at) * entry.shown.step) * 1000), entry.shown.range === "Week" ? "ddd d MMM, HH:mm" : "ddd HH:mm")
+            text: entry.when()
             color: entry.panel.foreground
             font.family: entry.panel.fontFamily
             font.pixelSize: Style.font.caption

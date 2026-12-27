@@ -12,11 +12,13 @@ Item {
   // The panel this is in: its colours.
   required property var panel
   required property var spec
+  // Where it was off, point by point (Graphs.buildCharts).
+  property var off: []
   // The point the mouse is on, or -1.
   property int at: -1
 
   function say(value) {
-    return value === null || value === undefined ? "—" : chart.spec.bytes ? Format.formatBytes(value) + "/s" : Format.formatPercent(value)
+    return value === null || value === undefined ? (chart.at >= 0 && chart.off[chart.at] ? "off" : "—") : chart.spec.bytes ? Format.formatBytes(value) + "/s" : Format.formatPercent(value)
   }
   function inkOf(index) { return index === 0 ? chart.panel.accent : chart.panel.foreground }
   function scaled(points) {
@@ -79,6 +81,19 @@ Item {
     anchors.right: parent.right
     anchors.bottom: parent.bottom
     height: Style.space(40)
+
+    // At least three pixels, or half an hour in a week would not be seen.
+    Repeater {
+      model: Graphs.offBands(chart.off)
+      delegate: Rectangle {
+        required property var modelData
+        readonly property real wide: Math.max(3, (modelData[1] - modelData[0]) * plot.width)
+        x: Math.max(0, Math.min(plot.width - wide, (modelData[0] + modelData[1]) / 2 * plot.width - wide / 2))
+        width: wide
+        height: plot.height
+        color: chart.panel.track
+      }
+    }
 
     Rectangle { width: parent.width; height: 1; color: chart.panel.track }
     Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: chart.panel.track }

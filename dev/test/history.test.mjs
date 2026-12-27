@@ -53,6 +53,18 @@ test("history: time it was off is a gap, and is not drawn across", () => {
   assert.deepEqual([Graphs.lastOf([1, 2, null]), Graphs.lastOf([1, null, null, null]), Graphs.lastOf([])], [2, null, null], "off now is not the last figure it had");
 });
 
+test("history: time it was off is marked, also when it is shorter than a point", () => {
+  const off = (range, span, step, down) => { const b = Graphs.buildCharts(samples(span, step, (i, t) => (down(i, t) ? {} : steady())), { ...guest, range }); return [b.off.flatMap((v, i) => (v ? [i] : [])), b.charts[0].lines[0].points]; };
+  const [half, points] = off("Week", 604800, 1800, (i) => i === 101);
+  assert.deepEqual([half, points[50] !== null], [[50], true], "half of an hour: the line goes on, the mark says so");
+  assert.deepEqual(off("Day", 86400, 60, (i) => i >= 703 && i < 706)[0], [70], "three minutes of a day");
+  assert.deepEqual(off("Hour", 3600, 60, () => false)[0], []);
+  assert.deepEqual(off("Hour", 3600, 60, (i) => i === 59)[0], [], "the newest is not in yet");
+  assert.deepEqual(off("Hour", 3600, 60, (i) => i >= 57)[0], [57, 58, 59], "off now");
+  assert.deepEqual(plain(Graphs.offBands([false, true, true, false, true])), [[0.125, 0.625], [0.875, 1]]);
+  assert.deepEqual([plain(Graphs.offBands([])), plain(Graphs.offBands([true, true]))], [[], [[0, 1]]]);
+});
+
 test("history: a guest that never ran, or is new", () => {
   assert.deepEqual(plain(Graphs.buildCharts(samples(3600, 60, () => ({})), guest).charts), []);
   const fresh = Graphs.buildCharts(samples(3600, 60, steady).slice(-5), guest).charts[0].lines[0].points;

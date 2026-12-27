@@ -63,7 +63,7 @@ Item {
       }
       history.problem = ""
       var built = Graphs.buildCharts(response.data, { isNode: !guest, isVm: !!guest && guest.type === "qemu", range: range, show: show })
-      var answer = { key: key, range: range, show: show, at: Date.now(), end: built.end, step: built.step, charts: built.charts }
+      var answer = { key: key, range: range, show: show, at: Date.now(), end: built.end, step: built.step, off: built.off, charts: built.charts }
       history.kept = Object.assign({}, history.kept, { [range]: answer })
       history.shown = answer
     })

@@ -134,7 +134,8 @@ threshold, a node offline, or a stopped guest with autostart on.
 The page of a guest or node shows how its CPU and memory went over the last
 hour, day or week. Switch with the buttons or `g`, and point at a graph to read
 the figures at that moment. Each graph has its own scale, written at its top
-left. A gap is time nothing was recorded: the guest was off.
+left. Shaded time is when it was off. Proxmox keeps half-hour averages of a week
+and does not record a stop of a minute or two, so a quick restart does not show.
 
 These are the figures Proxmox keeps anyway. They are only asked for while such a
 page is open. A VM that does not report its memory (no balloon driver) has no
