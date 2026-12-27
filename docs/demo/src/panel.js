@@ -201,9 +201,14 @@ const DRAW = {
 function charts() {
   const h = S.history && S.history.key === S.selectedKey ? S.history : null;
   const say = (c, v) => (v === null || v === undefined ? "—" : c.bytes ? formatBytes(v) + "/s" : formatPercent(v));
+  // Where it was off, at least three pixels wide, as history/Chart.qml has it.
+  const bands = !h ? "" : Graphs.offBands(h.off).map(([from, to]) => {
+    const wide = Math.max(3, (to - from) * 370), x = Math.max(0, Math.min(370 - wide, ((from + to) / 2) * 370 - wide / 2));
+    return `<rect class="off" x="${x.toFixed(1)}" y="0" width="${wide.toFixed(1)}" height="40"/>`;
+  }).join("");
   return `<div class="buttons small">${Graphs.RANGE_NAMES.map((r) => `<button data-act="range:${r}" class="${S.range === r ? "on" : ""}">${r.toLowerCase()}</button>`).join("")}</div>`
     + (h ? h.charts.map((c, n) => `<div class="chart" data-chart="${n}"><div class="line"><b>${c.title}</b><small>${c.lines.map((l, i) => `${c.lines.length > 1 ? `<u class="s${i}"></u>${l.label} ` : ""}<span data-now="${i}">${say(c, Graphs.lastOf(l.points))}</span>`).join("&ensp;")}&ensp;<span class="faint">peak ${say(c, c.peak)}</span></small></div>`
-      + `<svg viewBox="0 0 370 40" preserveAspectRatio="none">${c.lines.map((l, i) => {
+      + `<svg viewBox="0 0 370 40" preserveAspectRatio="none">${bands}${c.lines.map((l, i) => {
         const runs = Graphs.stretches(l.points, c.top).map((run) => run.map(([x, y]) => (x * 370).toFixed(1) + " " + (1 + y * 38).toFixed(1)));
         return (i === 0 ? runs.map((r) => `<path class="wash" d="M${r[0].split(" ")[0]} 40L${r.join("L")}L${r[r.length - 1].split(" ")[0]} 40Z"/>`).join("") : "") + runs.map((r) => `<path class="s${i}" d="M${r.join("L")}"/>`).join("");
       }).join("")}</svg><small class="top">${say(c, c.top)}</small><span class="hair"></span></div>`).join("")
@@ -326,10 +331,13 @@ function hover(event) {
   const at = Math.max(0, Math.min(count - 1, Math.round(((event.clientX - box.left) / box.width) * (count - 1))));
   root.querySelectorAll(".chart").forEach((el, n) => {
     el.querySelector(".hair").style.left = (at / (count - 1)) * 100 + "%";
-    h.charts[n].lines.forEach((l, i) => { const v = l.points[at]; el.querySelector(`[data-now="${i}"]`).textContent = v === null ? "—" : h.charts[n].bytes ? formatBytes(v) + "/s" : formatPercent(v); });
+    h.charts[n].lines.forEach((l, i) => { const v = l.points[at]; el.querySelector(`[data-now="${i}"]`).textContent = v === null ? (h.off[at] ? "off" : "—") : h.charts[n].bytes ? formatBytes(v) + "/s" : formatPercent(v); });
   });
-  const time = new Date((h.end - (count - 1 - at) * h.step) * 1000);
-  when.textContent = time.toLocaleString("en-GB", h.range === "Week" ? { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  // A point stands for the time up to it: a minute in an hour's graph, an hour in a week's.
+  const to = (h.end - (count - 1 - at) * h.step) * 1000, long = h.step >= 300, clock = { hour: "2-digit", minute: "2-digit" };
+  when.textContent = new Date(long ? to - h.step * 1000 : to).toLocaleString("en-GB", h.range === "Week" ? { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" })
+    + (long ? "–" + new Date(to).toLocaleTimeString("en-GB", clock) : "")
+    + (!h.off[at] ? "" : h.charts[0].lines[0].points[at] === null ? " · off" : " · partly off");
 }
 
 export function mount(el, onWindow) {
