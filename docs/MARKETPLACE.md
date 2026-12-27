@@ -19,7 +19,8 @@ certification, warranty, endorsement, or guarantee that a plugin is safe"
    ```
    The working tree can hold untracked symlinks under `docs/demo/node_modules`,
    which give a false failure. The export doesn't have them.
-2. **Release on GitHub.** Merge to `main`, bump `manifest.json`, tag
+2. **Release on GitHub.** Merge to `main`, bump `manifest.json`
+   and `VERSION` in `settings/settings.mjs`, tag
    `vX.Y.Z`, then publish the GitHub release.
 3. **Ask the marketplace to verify that commit.** Use the *Plugin verification*
    issue form, choose *Verify and publish a newer upstream commit*, and give the

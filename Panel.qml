@@ -722,6 +722,12 @@ Panel {
     openWebUi()
   }
 
+  // Omaprox's own page on GitHub, from the foot of the settings.
+  function openProject() {
+    Pve.consoles.openUrl(Settings.PROJECT)
+    close()
+  }
+
   function openWebUi() {
     var guest = actionGuest
     if (guest) { Pve.consoles.openGuestPage(guest); close(); return }
@@ -1147,7 +1153,7 @@ Panel {
         // `x` and Delete come here and not to onTextKey: no answer either.
         onDeleteRequested: Pve.power.cancel()
         onTextKey: function(t) {
-          if (root.inSettings) return
+          if (root.inSettings) { if (t === "o") root.openProject(); return }
           if (root.inSetup) { root.setupKey(t); return }
           // Only what is on screen can be answered, and any key that is not an
           // answer closes the question and does nothing else: words meant for
@@ -1330,7 +1336,7 @@ Panel {
           // line with its meaning on the next ("p" / "pin").
           text: hints.replace(/(\S) (?=\S)/g, "$1\u00a0")
           readonly property string hints: {
-            if (root.inSettings) return Pve.setup.field !== "" ? "⏎ save   esc cancel" : "tab connection   j/k move   h/l change   ⏎ next / type   esc back"
+            if (root.inSettings) return Pve.setup.field !== "" ? "⏎ save   esc cancel" : "tab connection   j/k move   h/l change   ⏎ next / type   o GitHub   esc back"
             if (root.inSetup) {
               if (Pve.setup.busy) return "esc stop"
               if (Pve.setup.field !== "") return "tab next   ctrl+v paste   ⏎ connect   esc done typing"
@@ -1395,7 +1401,7 @@ Panel {
             function onShowItem(item) {
               // With the tabs above the first one, and the help below the last.
               var top = item.mapToItem(list.contentItem, 0, 0).y
-              var lowest = top + item.height + Style.space(110) - list.height
+              var lowest = top + item.height + Style.space(140) - list.height
               var y = Math.min(top - Style.space(84), Math.max(list.contentY, lowest))
               list.contentY = Math.max(list.originY, Math.min(y, list.originY + list.contentHeight - list.height))
             }

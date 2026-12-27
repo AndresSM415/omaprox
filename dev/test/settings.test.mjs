@@ -21,6 +21,10 @@ test("settings: every one on the page is in the manifest, with the same default"
   assert.deepEqual(missing.sort(), ["caCert", "credentialsPath", "host", "lxcConsoleCommand", "rdpCommand", "vmConsoleCommand"], "left out on purpose");
 });
 
+test("settings: the version at the foot of the page is the one being released", () => {
+  assert.equal(Settings.VERSION, JSON.parse(readFileSync(root + "manifest.json", "utf8")).version);
+});
+
 test("settings: shown as the service reads them", () => {
   const now = (key, value) => Settings.current(def(key), value === undefined ? {} : { [key]: value });
   assert.deepEqual([now("refreshIntervalSec"), now("refreshIntervalSec", "30"), now("refreshIntervalSec", 1), now("refreshIntervalSec", 9999), now("refreshIntervalSec", "x")], [10, 30, 5, 300, 10]);

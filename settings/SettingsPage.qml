@@ -74,5 +74,35 @@ Item {
         color: Pve.setup.trouble ? page.panel.urgent : page.panel.foreground
       }
     }
+
+    // Which version is running, and where it comes from.
+    Item {
+      width: parent.width
+      height: version.implicitHeight
+      Words {
+        id: version
+        panel: page.panel
+        width: implicitWidth
+        font.pixelSize: Style.font.caption
+        text: "Omaprox " + Settings.VERSION
+      }
+      Words {
+        panel: page.panel
+        anchors.right: parent.right
+        width: implicitWidth
+        font.pixelSize: Style.font.caption
+        font.underline: project.containsMouse
+        color: project.containsMouse ? page.panel.foreground : page.panel.dim
+        text: Settings.PROJECT.replace("https://", "")
+        MouseArea {
+          id: project
+          anchors.fill: parent
+          anchors.margins: -Style.space(4)
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: page.panel.openProject()
+        }
+      }
+    }
   }
 }
