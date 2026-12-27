@@ -20,7 +20,7 @@ Item {
 
   readonly property bool hasConsole: !!(row && row.console !== "none")
   readonly property bool isRdp: !!(row && row.console === "rdp")
-  readonly property bool isGuest: !!(row && row.vtype !== "node")
+  readonly property bool isGuest: !!(row && row.guest)
   readonly property var guest: row ? row.guest : null
   // Whether this guest's web button goes somewhere of its own or to the
   // Proxmox page for it. Both are worth a button; only one is worth saying

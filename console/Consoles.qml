@@ -258,6 +258,10 @@ Item {
     consoles.openUrl(Web.webUiNodeUrl(service.host, node))
   }
 
+  function openStoragePage(node, storage) {
+    if (service.host !== "") consoles.openUrl(Web.webUiStorageUrl(service.host, node, storage))
+  }
+
   function openUrl(url) {
     if (!url) return
     Quickshell.execDetached(["omarchy-launch-browser", String(url)])

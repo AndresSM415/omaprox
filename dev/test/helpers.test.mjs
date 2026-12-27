@@ -182,6 +182,13 @@ test("omaprox-wake sends nothing when the host is not on this network", () => {
   }
 });
 
+test("omaprox-wake --near only says whether the host is on this network", () => {
+  const near = wake(["--near", "--", "10.0.0.9"]);
+  assert.deepEqual([near.status, near.sent, near.store], [0, null, null]);
+  assert.equal(wake(["--near", "--", "10.0.0.9"], { route: "10.0.0.9 via 172.16.0.1 dev eth0 src 172.16.0.5 uid 1000" }).status, 4, "from somewhere else");
+  assert.equal(wake(["--near", "--", "-x"]).status, 2);
+});
+
 test("omaprox-wake refuses anything but a host, a network card address and a node name", () => {
   for (const bad of [["--", "-x", MAC], ["--", "a b", MAC], ["--", "10.0.0.9", "$(id)"], ["--", "10.0.0.9", MAC + "\nx"],
     ["--", "10.0.0.9", ""], ["--remember", "--", "pve", MAC, "a/b"], ["--remember", "--", "pve\n1 = x", MAC, "pve"], []]) {

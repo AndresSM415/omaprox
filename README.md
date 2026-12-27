@@ -147,7 +147,7 @@ stats. `o` opens the Proxmox web UI at the selected guest.
 | `s` | start a stopped guest, or shut down a running one (asks first) — only with [power actions](#power-actions) |
 | `R` | reboot (asks first) — only with power actions |
 | `z` | in a VM's view: suspend (asks first) or resume — only with power actions |
-| `/` | search by name, vmid, node or OS |
+| `/` | search by name, vmid, node, OS or tag; `#web` finds only the tag |
 | `F` | forget a QEMU guest's saved address and password (asks again next time) |
 | `r` | refresh now |
 | `e` | the settings, and a Tab further what the token may do, or another Proxmox |
@@ -179,6 +179,23 @@ it where it is. See `docs/PIN_FEATURE_HANDOFF.md`.
 well in monochrome themes: filled = running, hollow ring = stopped, dimmed =
 paused, red = something needs attention — a running guest over its memory
 threshold, a node offline, or a stopped guest with autostart on.
+
+## Notifications
+
+While the panel is closed, Omaprox sends a desktop message when
+
+- a guest stops,
+- a node of the cluster goes offline,
+- a storage goes over its warning, or
+- the Proxmox host has not answered for a minute.
+
+A click on the message opens the panel. There is none for what you turned off
+from Omaprox itself, for a guest that is being backed up or moved, or for
+anything that happened while the screen was locked or the computer asleep. The
+last one comes only while this computer is on the host's own network, so
+leaving home does not look like a host that went down. The same thing is not
+told twice in ten minutes. Turn them off with the *Desktop notifications*
+setting.
 
 ## Power actions
 
@@ -418,10 +435,13 @@ the few that are only there. It hot-reloads on save:
 | `lxcConsoleCommand` | `ssh -t {nodeUser}@{node} pct enter {vmid}` | container console, runs in a floating terminal |
 | `vmConsoleCommand` | `ssh -t {guestUser}@{address}` | Linux VM console, runs in a floating terminal |
 | `rdpCommand` | `xfreerdp3 /v:{address} /dynamic-resolution +clipboard` | Windows console, run in a floating terminal. Yours may start any client; FreeRDP is only needed without one |
+| `notifications` | `On` | a desktop message when something goes down while the panel is closed (see [Notifications](#notifications)) |
 | `memWarnPercent` | 90 | memory share that turns a light red |
+| `storageWarnPercent` | 85 | storage fuller than this is listed under *Needs attention*; `0` turns it off |
 | `smoothMeters` | `On` | glide the CPU/memory bars between values instead of snapping |
 | `showRunningCount` | `On` | show the number of running guests beside the bar icon |
 | `runningFirst` | `Off` | list guests that are turned off after the others, at the end of their section. Off, they are in vmid order |
+| `hideStopped` | `Off` | leave guests that are off out of the list. Searching still finds them, and one set to start with its host still shows as an alert |
 | `showTemplates` | `Off` | templates never run, so they would be permanently dark rows |
 | `agentAddresses` | `Off` | read VM addresses from the guest agent; `PVEAuditor` is enough on Proxmox 9, Proxmox 8 also needs `VM.Monitor` |
 | `addresses` | — | per-vmid address overrides, keyed by vmid as a string — usually unnecessary, since the console prompts for and remembers an address itself the first time it needs one |

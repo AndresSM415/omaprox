@@ -168,6 +168,8 @@ export function buildGuestView(state) {
       value: config.onboot ? "autostart" : "manual", tone: "dim", selectable: true })
   }
   facts.push({ kind: "kv", key: key + "/node", title: "Node", value: guest.node, tone: "dim", selectable: true })
+  if (guest.tags && guest.tags.length > 0)
+    facts.push({ kind: "kv", key: key + "/tags", title: "Tags", value: guest.tags.join(", "), tone: "dim", selectable: true })
   if (guest.lock)
     facts.push({ kind: "kv", key: key + "/lock", title: "Lock", value: guest.lock, tone: "warn", selectable: true })
 

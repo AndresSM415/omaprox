@@ -204,6 +204,42 @@ test("runningFirst: turned-off guests go last in their section and in a search, 
   assert.deepEqual(guests.map((g) => g.vmid), [101, 102, 103, 104, 201, 202], "the guests themselves are left as they are");
 });
 
+test("hideStopped: off guests leave the sections, not the alerts and not a search", () => {
+  const guests = [guest({ vmid: 1, name: "a" }), guest({ vmid: 2, name: "b", status: "stopped" }), guest({ vmid: 3, name: "c", status: "stopped", template: true }), guest({ vmid: 4, name: "d", type: "qemu", status: "stopped" })];
+  const rows = (over) => plain(Views.buildRows(state({ guests, hideStopped: true, ...over })));
+  assert.deepEqual(rows({}).map((r) => r.key), ["lxc/1", "lxc/3"]);
+  assert.deepEqual(rows({}).map((r) => r.sectionTitle).filter(Boolean), ["CONTAINERS  ·  2 OF 3"]);
+  assert.deepEqual(rows({ configs: { "lxc/2": { onboot: true } } }).map((r) => r.key), ["alert/lxc/2", "lxc/1", "lxc/3"]);
+  assert.deepEqual(rows({ filter: "b" }).map((r) => r.key), ["lxc/2"]);
+  assert.match(rows({ guests: [guests[1], guests[3]] })[0].name, /^All 2 are turned off/);
+});
+
+test("storage: over its warning it is an alert, counted, and clears a little below", () => {
+  const disk = (used) => ({ key: "storage/pve/hdd", name: "hdd", node: "pve", shared: false, disk: used * 1e12, maxdisk: 1e12 });
+  const at = (used, over) => state({ storages: [disk(used)], nodes: [node()], thresholds: { ...thresholds, storageWarn: 0.85 }, ...over });
+  assert.equal(Health.alarmCount(at(0.84)), 0);
+  assert.equal(Health.alarmCount(at(0.85)), 1);
+  assert.deepEqual(plain(Health.updateAlarmMemo(at(0.86))), { "storage/pve/hdd": true });
+  assert.equal(Health.alarmCount(at(0.84, { alarmMemo: { "storage/pve/hdd": true } })), 1);
+  assert.equal(Health.alarmCount(at(0.82, { alarmMemo: { "storage/pve/hdd": true } })), 0);
+  assert.equal(Health.alarmCount(at(0.99, { thresholds: { ...thresholds, storageWarn: 0 } })), 0, "turned off");
+  const [row] = plain(Views.buildRows(at(0.9)));
+  assert.deepEqual([row.key, row.name, row.guest, row.detail.split("  ")[0], row.section], ["alert/storage/pve/hdd", "hdd", null, "90% full", "NEEDS ATTENTION"]);
+});
+
+test("tags: read, searched, and named in the result", () => {
+  assert.deepEqual(plain(Cluster.tagsOf("nvr;community-script")), ["nvr", "community-script"]);
+  assert.deepEqual([Cluster.tagsOf(null), Cluster.tagsOf(";;"), Cluster.tagsOf({}), Cluster.tagsOf("a;".repeat(99)).length].map(plain), [[], [], [], Cluster.MAX_TAGS]);
+  const guests = [guest({ vmid: 1, name: "frigate", tags: ["community-script", "nvr"] }), guest({ vmid: 2, name: "nvr-old", tags: [] }), guest({ vmid: 3, name: "plain" })];
+  const found = (filter) => plain(Views.buildRows(state({ guests, filter }))).map((r) => r.name);
+  assert.deepEqual(found("nvr"), ["frigate", "nvr-old"]);
+  assert.deepEqual(found("#nvr"), ["frigate"]);
+  assert.deepEqual(found("#NV"), ["frigate"]);
+  assert.match(found("#nope")[0], /^Nothing matches/);
+  assert.match(Views.buildRows(state({ guests, filter: "#nvr" }))[0].detail, /#nvr$/);
+  assert.equal(plain(GuestPage.buildGuestView(state({ guests, selectedGuest: guests[0] }))).find((r) => r.title === "Tags").value, "community-script, nvr");
+});
+
 test("the caps keep the lowest entries whatever order the response uses", () => {
   // Descending is the worst case for the selection: every guest is lower than
   // the last one kept, so each is built, but no more than 4000 are ever held.

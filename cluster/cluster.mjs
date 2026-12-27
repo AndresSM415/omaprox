@@ -22,6 +22,16 @@ export var MAX_GUESTS = 2000
 
 export var MAX_NODES = 200
 
+export var MAX_STORAGES = 500
+
+// The most tags of one guest that are read. Proxmox separates them with ";".
+export var MAX_TAGS = 20
+/** @param {unknown} value @returns {string[]} */
+export function tagsOf(value) {
+  return textOf(value).slice(0, 2000).split(/[;,\s]+/).map(function(t) { return cleanText(t, 64) })
+    .filter(function(t) { return t !== "" }).slice(0, MAX_TAGS)
+}
+
 // Who a guest is, for everything kept about one. Not where it is: a vmid is
 // unique across the cluster, and a guest that moves to another node (a
 // migration, HA) is still the guest whose page is open.
@@ -92,7 +102,7 @@ export function lowest(max, order) {
 // here means the panel never sees a raw Proxmox record. A node's name and a
 // guest's vmid become part of later request paths, where an encoded ".." is
 // still "..", so an entry without a proper one is not a guest or a node.
-/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], guestsLeftOut: number, nodesLeftOut: number}} */
+/** @param {any} raw @param {{showTemplates?: boolean}} options @returns {{nodes: PveNode[], guests: Guest[], storages: Storage[], guestsLeftOut: number, nodesLeftOut: number}} */
 export function splitResources(raw, options) {
   var list = Array.isArray(raw) ? raw : []
   // Name order for nodes. vmid order for guests, which is the order they are
@@ -101,6 +111,9 @@ export function splitResources(raw, options) {
   // whatever order the response happened to use.
   var nodes = lowest(MAX_NODES, function(a, b) { return a.name.localeCompare(b.name) })
   var guests = lowest(MAX_GUESTS, function(a, b) { return a.vmid - b.vmid })
+  var storages = lowest(MAX_STORAGES, function(a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0 })
+  /** @type {Record<string, boolean>} */
+  var shared = {}
 
   for (var i = 0; i < list.length; i++) {
     var item = list[i]
@@ -122,6 +135,20 @@ export function splitResources(raw, options) {
         maxdisk: numberOf(item.maxdisk),
         uptime: numberOf(item.uptime)
       } })
+      continue
+    }
+
+    // One a node has not mounted has no size, and nothing to say.
+    if (type === "storage") {
+      var where = cleanText(item.node), what = cleanText(item.storage)
+      if (!PLAIN_NAME.test(where) || !PLAIN_NAME.test(what) || textOf(item.status) !== "available" || !(numberOf(item.maxdisk) > 0)) continue
+      // A shared one is listed once for every node that has it.
+      var isShared = numberOf(item.shared) === 1
+      var storageKey = "storage/" + (isShared ? "" : where + "/") + what
+      if (isShared && shared[storageKey]) continue
+      if (isShared) shared[storageKey] = true
+      storages.offer({ key: storageKey }, function() { return { key: storageKey, name: what, node: where, shared: isShared,
+        disk: numberOf(item.disk), maxdisk: numberOf(item.maxdisk) } })
       continue
     }
 
@@ -151,7 +178,8 @@ export function splitResources(raw, options) {
       netin: numberOf(item.netin),
       netout: numberOf(item.netout),
       // Pool membership decides inherited permissions (hasPrivilege in power/permissions.mjs).
-      pool: cleanText(item.pool)
+      pool: cleanText(item.pool),
+      tags: tagsOf(item.tags)
     } })
   }
 
@@ -161,6 +189,7 @@ export function splitResources(raw, options) {
     nodes: keptNodes.items,
     // One guest a vmid, as Proxmox has it: they are in vmid order here.
     guests: keptGuests.items.filter(function(g, at, all) { return at === 0 || g.vmid !== all[at - 1].vmid }),
+    storages: storages.result().items,
     guestsLeftOut: keptGuests.leftOut,
     nodesLeftOut: keptNodes.leftOut
   }

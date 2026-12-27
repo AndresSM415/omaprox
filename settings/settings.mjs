@@ -9,16 +9,24 @@ export var GROUPS = [
   { title: "LIST", rows: [
     { key: "refreshIntervalSec", label: "Refresh every", kind: "pick", fallback: 10, options: [5, 10, 30, 60], unit: "s", min: 5, max: 300,
       help: "How often the list and the meters are read again." },
-    { key: "memWarnPercent", label: "Memory warning at", kind: "pick", fallback: 90, options: [80, 90, 95], unit: "%", min: 50, max: 100,
-      help: "Guests and hosts using more than this need attention." },
     { key: "showRunningCount", label: "Running count on the bar", kind: "switch", fallback: true,
       help: "The number of running guests, beside the icon." },
     { key: "runningFirst", label: "Running guests first", kind: "switch", fallback: false,
       help: "Guests that are turned off go to the end of their section." },
+    { key: "hideStopped", label: "Hide guests that are off", kind: "switch", fallback: false,
+      help: "Searching still finds them, and one that should be running still shows as an alert." },
     { key: "showTemplates", label: "Show templates", kind: "switch", fallback: false,
       help: "Frozen guests that Proxmox copies new ones from. They never run." },
     { key: "smoothMeters", label: "Smooth meters", kind: "switch", fallback: true,
       help: "Meters glide to a new value instead of jumping." }
+  ] },
+  { title: "WARNINGS", rows: [
+    { key: "notifications", label: "Desktop notifications", kind: "switch", fallback: true,
+      help: "When a guest or host goes down or storage fills up, while this panel is closed." },
+    { key: "memWarnPercent", label: "Memory warning at", kind: "pick", fallback: 90, options: [80, 90, 95], unit: "%", min: 50, max: 100,
+      help: "Guests and hosts using more than this need attention." },
+    { key: "storageWarnPercent", label: "Storage warning at", kind: "pick", fallback: 85, options: [0, 80, 85, 90], names: { "0": "off" }, unit: "%", min: 0, max: 100,
+      help: "Storage fuller than this needs attention." }
   ] },
   { title: "CONSOLES", rows: [
     { key: "nodeSshUser", label: "SSH user, hosts", kind: "text", fallback: "root",
@@ -54,7 +62,7 @@ export function choices(def, now) {
   if (values.indexOf(now) < 0) values.push(now);
   if (typeof now === "number") values.sort(function(a, b) { return Number(a) - Number(b) });
   return values.map(function(v) {
-    return { value: String(v), label: String(v) + (def.unit || "") };
+    return { value: String(v), label: def.names && def.names[String(v)] || String(v) + (def.unit || "") };
   });
 }
 

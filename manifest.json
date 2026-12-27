@@ -36,10 +36,13 @@
       "lxcConsoleCommand": "",
       "vmConsoleCommand": "",
       "rdpCommand": "",
+      "notifications": "On",
       "memWarnPercent": 90,
+      "storageWarnPercent": 85,
       "smoothMeters": "On",
       "showRunningCount": "On",
       "runningFirst": "Off",
+      "hideStopped": "Off",
       "showTemplates": "Off",
       "agentAddresses": "Off"
     },
@@ -118,6 +121,17 @@
         "defaultValue": ""
       },
       {
+        "key": "notifications",
+        "type": "enum",
+        "label": "Desktop notifications",
+        "description": "A message when a guest or host goes down or storage fills up, while the panel is closed. Not for what you turned off from the panel itself.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "On"
+      },
+      {
         "key": "memWarnPercent",
         "type": "integer",
         "label": "Memory warning (%)",
@@ -126,6 +140,16 @@
         "max": 100,
         "step": 5,
         "defaultValue": 90
+      },
+      {
+        "key": "storageWarnPercent",
+        "type": "integer",
+        "label": "Storage warning (%)",
+        "description": "Storage fuller than this is listed under Needs attention. 0 turns it off.",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "defaultValue": 85
       },
       {
         "key": "smoothMeters",
@@ -154,6 +178,17 @@
         "type": "enum",
         "label": "Running guests first",
         "description": "Lists guests that are turned off after the others, at the end of their section. Off, every section is in vmid order.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "Off"
+      },
+      {
+        "key": "hideStopped",
+        "type": "enum",
+        "label": "Hide guests that are off",
+        "description": "Leaves guests that are turned off out of the list. Searching still finds them, and one set to start with its host still shows as an alert.",
         "options": [
           "Off",
           "On"

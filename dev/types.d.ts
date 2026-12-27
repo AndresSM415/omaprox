@@ -26,6 +26,37 @@ interface Guest {
   netout: number
   /** The pool the guest belongs to, or "". */
   pool: string
+  tags: string[]
+}
+
+/** A storage of one node, or a shared one, as Cluster.splitResources() keeps it. */
+interface Storage {
+  key: string
+  name: string
+  node: string
+  shared: boolean
+  disk: number
+  maxdisk: number
+}
+
+/** What Notify.compare() remembers from one answer to the next. */
+interface NotifyState {
+  at: number
+  /** What was up, and what was seen down once, by key. */
+  up: Record<string, boolean>
+  off: Record<string, boolean>
+  /** Storages over their warning. */
+  full: Record<string, boolean>
+  /** When each was last told. */
+  told: Record<string, number>
+}
+
+/** Something that went wrong between two answers. */
+interface NewsItem {
+  /** guest | node | storage | host */
+  kind: string
+  name: string
+  detail: string
 }
 
 /** A cluster node, as Cluster.splitResources() keeps it. */
@@ -65,6 +96,8 @@ interface GuestConfig {
 interface Thresholds {
   memWarn: number
   memClear: number
+  /** Share of a storage that is in use; 0 for no warning. */
+  storageWarn?: number
 }
 
 /** The verdict Health.guestHealth() gives one guest. */
@@ -100,6 +133,9 @@ interface ModelState {
   showTemplates?: boolean
   /** Turned-off guests after the others (Cluster.listOrder). */
   runningFirst?: boolean
+  /** Guests that are off left out of the overview. */
+  hideStopped?: boolean
+  storages?: Storage[]
   filter?: string
   emptyMessage?: string
   /** Guests and nodes past the per-response caps. */
@@ -176,6 +212,8 @@ interface Setting {
   kind: string
   fallback: any
   options?: (string | number)[]
+  /** What an option is called, when not by its value and unit. */
+  names?: Record<string, string>
   unit?: string
   min?: number
   max?: number

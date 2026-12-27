@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import "core"
 import "console"
+import "notify"
 import "power"
 import "wake"
 import "setup"
@@ -77,6 +78,7 @@ Item {
   // --- cluster -------------------------------------------------------------
   property var guests: []
   property var nodes: []
+  property var storages: []
   property var configs: ({})          // guest key -> GuestConfig.readConfig result
   // Who was alarming as of the last poll. Feeds the hysteresis band; owned
   // here and updated once per poll so rows shaping stays a pure read.
@@ -107,6 +109,7 @@ Item {
   readonly property Consoles consoles: Consoles { service: root }
   readonly property LocalFiles files: LocalFiles { service: root }
   readonly property Setup setup: Setup { service: root }
+  readonly property Notices notices: Notices { service: root }
 
   // --- reach ---------------------------------------------------------------
   // Polls in a row that found nobody at the host's address. One can be a blip;
@@ -208,9 +211,13 @@ Item {
   // Hysteresis: an alarming guest clears only this far below the warn line,
   // so one hovering at it cannot flip the alert section every poll.
   readonly property real memClear: Math.max(0, memWarn - Health.ALARM_CLEAR_BAND)
+  // 0 turns the warning off.
+  readonly property real storageWarn: intSetting("storageWarnPercent", 85, 0, 100) / 100
+  readonly property bool notifications: boolSetting("notifications", true)
   readonly property bool showRunningCount: boolSetting("showRunningCount", true)
   readonly property bool showTemplates: boolSetting("showTemplates", false)
   readonly property bool runningFirst: boolSetting("runningFirst", false)
+  readonly property bool hideStopped: boolSetting("hideStopped", false)
   readonly property bool smoothMeters: boolSetting("smoothMeters", true)
   readonly property bool useAgentAddresses: boolSetting("agentAddresses", false)
   // What the agents said goes when they are not to be asked any more.
@@ -295,7 +302,7 @@ Item {
   // the panel controls when the list is rebuilt.
   function modelState() {
     return {
-      guests: guests, nodes: nodes, configs: configs,
+      guests: guests, nodes: nodes, storages: storages, configs: configs,
       selectedKey: selectedKey,
       selectedGuest: selectedGuest,
       selectedNode: selectedNode,
@@ -307,10 +314,11 @@ Item {
       // knowing when the console will not connect.
       addressPinned: selectedGuest
         ? !!resolvedAddresses[String(selectedGuest.vmid)] : false,
-      thresholds: { memWarn: memWarn, memClear: memClear },
+      thresholds: { memWarn: memWarn, memClear: memClear, storageWarn: storageWarn },
       alarmMemo: alarmMemo,
       showTemplates: showTemplates,
       runningFirst: runningFirst,
+      hideStopped: hideStopped,
       filter: "",
       guestsLeftOut: guestsLeftOut,
       nodesLeftOut: nodesLeftOut,
@@ -417,6 +425,7 @@ Item {
   function clearClusterData() {
     root.guests = []
     root.nodes = []
+    root.storages = []
     root.configs = ({})
     root.agentAddresses = ({})
     root._agentAskedAt = ({})
@@ -425,6 +434,7 @@ Item {
     root.guestsLeftOut = 0
     root.nodesLeftOut = 0
     root.power.forget()
+    root.notices.forget()
   }
 
   function refresh() {
@@ -436,6 +446,7 @@ Item {
     var done = handle("cluster", function(data) {
       var split = Cluster.splitResources(data, { showTemplates: root.showTemplates })
       root.nodes = split.nodes
+      root.storages = split.storages
       root.guestsLeftOut = split.guestsLeftOut
       root.nodesLeftOut = split.nodesLeftOut
       // What was kept about a guest goes with it, so a new one under its vmid
@@ -451,6 +462,7 @@ Item {
       // band for guests flagged last round. Done here rather than during row
       // shaping, so the memo never reads and writes inside one binding pass.
       root.alarmMemo = Health.updateAlarmMemo(root.modelState())
+      root.notices.answered()
       root.refreshing = false
       root.lastRefreshMs = Date.now()
       root.queueConfigs()
@@ -475,7 +487,7 @@ Item {
   // Any answer, a refusal included, means the host is on. Only these three say
   // nobody is there: the name did not resolve, no connection, no reply.
   function noteAnswer(exitCode) {
-    if (exitCode === 6 || exitCode === 7 || exitCode === 28) { root.missedPolls = root.missedPolls + 1; return }
+    if (exitCode === 6 || exitCode === 7 || exitCode === 28) { root.missedPolls = root.missedPolls + 1; root.notices.missed(); return }
     if (root.wake.startedAt > 0 && root.wake.entry) flashStatus(root.wake.entry.name + " is on")
     root.missedPolls = 0
     root.wake.stop("")

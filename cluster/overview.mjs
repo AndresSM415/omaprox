@@ -1,6 +1,6 @@
 // The overview: what needs attention, nodes, containers, machines.
-import { MAX_GUESTS, MAX_NODES, RUNNING, guestKey, listOrder } from "./cluster.mjs";
-import { guestHealth, levelFor, memoryReported, nodeHealth } from "./health.mjs";
+import { MAX_GUESTS, MAX_NODES, RUNNING, STOPPED, guestKey, listOrder } from "./cluster.mjs";
+import { guestHealth, levelFor, memoryReported, nodeHealth, storageHealth } from "./health.mjs";
 import { formatPercent, formatUptime, glyphFor, shortBytes } from "../core/format.mjs";
 import { flatten } from "../core/rows.mjs";
 import { powerActions, powerTaskFor, powerWords } from "../power/power.mjs";
@@ -109,6 +109,9 @@ export function buildOverview(state) {
   var machines = []
   /** @type {Row[]} */
   var attention = []
+  // With the hideStopped setting, the guests that are off are left out, of the
+  // sections but not of the alerts. Templates have a setting of their own.
+  var hidden = { lxc: 0, qemu: 0 }
 
   var guests = listOrder(state.guests, state.runningFirst)
   for (i = 0; i < guests.length; i++) {
@@ -121,7 +124,8 @@ export function buildOverview(state) {
       alert.trailing = row.node
       attention.push(alert)
     }
-    if (row.vtype === "lxc") containers.push(row)
+    if (state.hideStopped && guests[i].status === STOPPED && !guests[i].template) hidden[row.vtype === "lxc" ? "lxc" : "qemu"]++
+    else if (row.vtype === "lxc") containers.push(row)
     else machines.push(row)
   }
 
@@ -141,13 +145,32 @@ export function buildOverview(state) {
     }
   }
 
+  ;(state.storages || []).forEach(function(s) {
+    var health = storageHealth(s, state.thresholds, !!(state.alarmMemo && state.alarmMemo[s.key]))
+    if (health.alarming) attention.push({
+      kind: "guest", key: "alert/" + s.key, guest: null,
+      vmid: 0, name: s.name, node: s.node, vtype: "storage",
+      glyph: glyphFor("node"), led: "crit", state: "storage",
+      alarming: true, reason: health.reason, console: "none",
+      detail: health.reason, trailing: s.shared ? "shared" : s.node, selectable: true
+    })
+  })
+
   // First, because nothing below it is current while the host is off.
   if (state.wake) groups.push({ title: "HOST", rows: [wakeRow(state.wake, true)] })
   // Absent when nothing is wrong, so its presence is the signal.
   groups.push({ title: "NEEDS ATTENTION", rows: attention })
   groups.push({ title: "NODES", rows: nodeRows })
-  groups.push({ title: "CONTAINERS  ·  " + containers.length, rows: containers })
-  groups.push({ title: "VIRTUAL MACHINES  ·  " + machines.length, rows: machines })
+  /** @param {string} title @param {Row[]} rows @param {number} off */
+  function section(title, rows, off) {
+    groups.push({ title: title + "  ·  " + rows.length + (off > 0 ? " OF " + (rows.length + off) : ""), rows: rows })
+  }
+  section("CONTAINERS", containers, hidden.lxc)
+  section("VIRTUAL MACHINES", machines, hidden.qemu)
+  var off = hidden.lxc + hidden.qemu
+  if (off > 0 && containers.length + machines.length === 0)
+    groups.push({ title: "GUESTS", rows: [{ kind: "note", key: "all-off", selectable: false,
+      name: "All " + off + " are turned off, and hidden. Press / to find one." }] })
 
   // Says which cap was hit, and that the counts above leave the rest out.
   var leftOut = []

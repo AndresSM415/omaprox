@@ -157,6 +157,13 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   leaves or changes the form goes through `Setup.stop()`. The helper runs under
   `timeout -k 2 30`, which hands the signal to curl as well; from the moment it
   starts saving it ignores signals and finishes.
+- **A message has to be worth the interruption** (0.4.0). `Notify.compare` only
+  compares answers that follow each other, wants two in a row to say a guest is
+  down, and knows what was turned off from here. A host that is silent is only
+  told on its own network (`omaprox-wake --near`), or every laptop that leaves
+  home would report one. Names go to `omarchy-notification-send` as arguments,
+  behind a word of ours, since its first argument may be an option, and without
+  `<`, `>` and `&`, since Omarchy draws the body as rich text.
 - **Search patterns for pasted text have lengths** (0.4.0). An unbounded
   `[^...]+@` is tried again from every letter of a long word: 16 KB without a
   space held the shell for a third of a second. Time new ones in `qml6`; Node
@@ -340,6 +347,7 @@ core/           address, transport, files and format modules; Request.qml, one
                 request slot; LocalFiles.qml, the token file and the stores
 cluster/        the cluster-wide answer, health, the overview, a node's page
 guest/          a guest's config and its own page
+notify/         what went down between two answers, Notices.qml (Pve.notices)
 power/          permissions, the actions, PowerActions.qml (Pve.power), its row
 wake/           Wake-on-LAN, HostWake.qml (Pve.wake)
 console/        commands and web pages, Consoles.qml (Pve.consoles)

@@ -15,6 +15,8 @@ Item {
   readonly property var now: Settings.current(def, Pve.settings)
   readonly property bool here: Pve.setup.settingKey === def.key
   readonly property bool typing: Pve.setup.field === def.key
+  // By the keys. The mouse is on what it points at, which is in view.
+  onHereChanged: if (here && !entry.panel.pointerActive) entry.panel.showItem(entry)
 
   width: parent ? parent.width : 0
   height: Style.space(32)

@@ -1,6 +1,6 @@
 // What counts as something wrong.
 import { PAUSED, RUNNING, STOPPED, guestKey } from "./cluster.mjs";
-import { formatPercent } from "../core/format.mjs";
+import { formatBytes, formatPercent } from "../core/format.mjs";
 
 // One place decides what colour a guest's LED is and whether it belongs under
 // Needs attention, so the list, the alert section and the bar badge can never
@@ -106,6 +106,17 @@ export function nodeHealth(node, thresholds, prevAlarming) {
   return { alarming: false, reason: "" }
 }
 
+// The same for storage, which fills and empties slowly: a narrow band will do.
+export var STORAGE_CLEAR_BAND = 0.02
+
+/** @param {Storage} storage @param {Thresholds} thresholds @param {boolean} [prevAlarming] @returns {{alarming: boolean, reason: string}} */
+export function storageHealth(storage, thresholds, prevAlarming) {
+  var warnAt = thresholds.storageWarn || 0
+  var used = storage.maxdisk > 0 ? storage.disk / storage.maxdisk : 0
+  if (warnAt <= 0 || used < warnAt - (prevAlarming ? STORAGE_CLEAR_BAND : 0)) return { alarming: false, reason: "" }
+  return { alarming: true, reason: formatPercent(used) + " full  ·  " + formatBytes(Math.max(0, storage.maxdisk - storage.disk)) + " left" }
+}
+
 // Amber before red, so a meter that is filling up reads differently from one
 // that has arrived. The warn point sits below the alarm point rather than at
 // an unrelated round number, so the two always move together.
@@ -141,6 +152,9 @@ export function updateAlarmMemo(state) {
     if (nodeHealth(state.nodes[i], state.thresholds, !!prev[nk]).alarming)
       next[nk] = true
   }
+  ;(state.storages || []).forEach(function(s) {
+    if (storageHealth(s, state.thresholds, !!prev[s.key]).alarming) next[s.key] = true
+  })
   return next
 }
 
@@ -158,5 +172,6 @@ export function alarmCount(state) {
   for (i = 0; i < state.nodes.length; i++)
     if (nodeHealth(state.nodes[i], state.thresholds,
         !!memo["node/" + state.nodes[i].name]).alarming) n++
+  ;(state.storages || []).forEach(function(s) { if (storageHealth(s, state.thresholds, !!memo[s.key]).alarming) n++ })
   return n
 }

@@ -14,6 +14,11 @@ export function webUiNodeUrl(host, node) {
   return normalizeHost(host) + "/#v1:0:=node%2F" + encodeURIComponent(node);
 }
 
+/** @param {string} host @param {string} node @param {string} storage @returns {string} */
+export function webUiStorageUrl(host, node, storage) {
+  return normalizeHost(host) + "/#v1:0:=storage%2F" + encodeURIComponent(node) + "%2F" + encodeURIComponent(storage);
+}
+
 // Where a guest's web button goes. Plenty of guests are a thing you visit as
 // much as a thing you log into — a NAS, a router, Home Assistant — and for
 // those the Proxmox panel for the VM is one click short of where you were

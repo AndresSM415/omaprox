@@ -291,6 +291,10 @@ Panel {
     Qt.callLater(Pve.refresh)
   }
 
+  // The settings are one row of the list, taller than a small screen: what the
+  // keys reach in it has to be brought into view.
+  signal showItem(var item)
+
   // Which field of the form takes the keys, "" for none: then the page does.
   function setupField(name) {
     Pve.setup.field = name
@@ -491,11 +495,14 @@ Panel {
     overviewKey = currentRow ? String(currentRow.key || "") : ""
   }
 
+  // False when the row is not there any more, hidden or gone: whatever took its
+  // place in the list was not chosen by anyone.
   function restorePlace() {
     cursorIndex = overviewCursor
-    if (overviewKey === "") return
+    if (overviewKey === "") return true
     for (var i = 0; i < rows.length; i++)
-      if (rows[i].key === overviewKey) { cursorIndex = i; return }
+      if (rows[i].key === overviewKey) { cursorIndex = i; return true }
+    return false
   }
 
   function moveCursor(dx, dy) {
@@ -587,10 +594,9 @@ Panel {
     if (!inGuest && !inNode) return false
     pointerActive = false
     Pve.selectGuest("")
-    restorePlace()
     // The list has a cursor again, and it belongs where it was when you
     // drilled in rather than nowhere.
-    cursorActive = true
+    cursorActive = restorePlace()
     clampCursor()
     holdCursor()
     return true
@@ -603,7 +609,7 @@ Panel {
     cursorKey = ""
     filter = ""
     if (inGuest || inNode) cursorIndex = 0
-    else restorePlace()
+    else if (!restorePlace()) cursorActive = false
     clampCursor()
     holdCursor()
     takeKeys()
@@ -720,6 +726,7 @@ Panel {
       close()
       return
     }
+    if (row && row.vtype === "storage") { Pve.consoles.openStoragePage(row.node, row.name); close(); return }
     if (Pve.host !== "") { Pve.consoles.openUrl(Address.normalizeHost(Pve.host)); close() }
   }
 
@@ -1290,7 +1297,7 @@ Panel {
               anchors.rightMargin: Style.spacing.controlPaddingX + Border.right(filterField.spec)
               // A bar caret after what was typed; with nothing typed yet, the
               // placeholder in the same muted colour the text field used.
-              text: root.filter !== "" ? root.filter + "\u258f" : "Filter guests"
+              text: root.filter !== "" ? root.filter + "\u258f" : "Name, id, node or #tag"
               color: root.filter !== "" ? root.foreground : Qt.darker(root.foreground, 1.6)
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
@@ -1373,6 +1380,16 @@ Panel {
           // filter keystroke, and swapping it resets the view out from under an
           // immediate call.
           onCurrentIndexChanged: if (currentIndex >= 0) Qt.callLater(keepCurrentVisible)
+          Connections {
+            target: root
+            function onShowItem(item) {
+              // With the tabs above the first one, and the help below the last.
+              var top = item.mapToItem(list.contentItem, 0, 0).y
+              var lowest = top + item.height + Style.space(110) - list.height
+              var y = Math.min(top - Style.space(84), Math.max(list.contentY, lowest))
+              list.contentY = Math.max(list.originY, Math.min(y, list.originY + list.contentHeight - list.height))
+            }
+          }
           function keepCurrentVisible() {
             if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
           }
