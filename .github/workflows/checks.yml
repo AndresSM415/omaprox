@@ -1,17 +1,27 @@
-# Type checks, unit tests and the QML checks in dev/. Nothing here builds or
-# ships anything: the plugin is the checkout itself.
+# Runs on every pull request and every commit pushed, main included. Nothing here
+# builds or ships anything: the plugin is the checkout itself.
 name: Checks
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_dispatch:
+
+# A newer commit in a pull request replaces the run of the one before it. Every
+# commit pushed to a branch keeps its own result.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Types, unit tests, and that every name used in the QML exists.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: dev
@@ -26,3 +36,47 @@ jobs:
           cache-dependency-path: dev/package-lock.json
       - run: npm ci
       - run: npm run check
+
+  # The same on Arch, which is what Omarchy is, with FreeRDP and a translated
+  # system for the two tests that need them, and what needs Omarchy's own files:
+  # its plugin validator, and Qt's parser over the QML. The image is not pinned,
+  # because an old Arch image cannot install today's packages.
+  omarchy:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      # An init that clears away ended processes. Without one they stay as
+      # zombies, and a test that waits for one to be gone waits forever.
+      options: --init
+    timeout-minutes: 15
+    steps:
+      - name: Install what an Omarchy machine has
+        # The image leaves translations out of every package.
+        run: |
+          sed -i 's|^\(NoExtract *= *\)usr/share/locale/\* |\1|' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed --noprogressbar git jq nodejs npm openssl openssh perl iproute2 diffutils freerdp qt6-declarative
+          pacman -S --noconfirm --noprogressbar coreutils
+          echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen
+          locale-gen
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: omaprox
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: omacom/omarchy
+          ref: 470ba00c2fc246eaa5903863d9a81c48225687e1 # v4.6.3
+          path: omarchy
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /shell/
+            /bin/omarchy-plugin-validate
+      - name: omarchy plugin validate
+        run: bash omarchy/bin/omarchy-plugin-validate omaprox
+      - name: QML parses
+        run: OMARCHY_PATH="$PWD/omarchy" bash omaprox/dev/lint-qml.sh
+      - run: npm ci
+        working-directory: omaprox/dev
+      - run: npm run check
+        working-directory: omaprox/dev
