@@ -2,19 +2,121 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="Omaprox — a read-only Proxmox VE dashboard for the Omarchy 4 bar. Every container and VM with a status LED, per-guest stats, and one key to a console."
-    />
-    <title>Omaprox — Proxmox VE in the Omarchy bar</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M8 1.6 14 4.6 8 7.6 2 4.6 8 1.6Z' stroke='%23e57000' stroke-width='1.1' stroke-linejoin='round'/%3E%3Cpath d='M2 8 8 11 14 8' stroke='%23e57000' stroke-width='1.1' stroke-linejoin='round' opacity='.8'/%3E%3Cpath d='M2 11.4 8 14.4 14 11.4' stroke='%23e57000' stroke-width='1.1' stroke-linejoin='round' opacity='.5'/%3E%3C/svg%3E"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Omaprox: your Proxmox in the Omarchy bar</title>
+    <meta name="description" content="See every container and VM, open a shell or a remote desktop, and turn guests on and off, from the Omarchy bar. Try it live on this page." />
+    <meta property="og:title" content="Omaprox: your Proxmox in the Omarchy bar" />
+    <meta property="og:description" content="Every container and VM one click away. Try it live, no Proxmox needed." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://omaprox.andressm.com" />
+    <meta property="og:image" content="https://omaprox.andressm.com/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#1a1b26" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%237aa2f7' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M50 8 94 32 50 56 6 32Z' fill='%237aa2f7' stroke='none'/%3E%3Cpath d='M10 50 50 72 90 50M10 68 50 90 90 68'/%3E%3C/g%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
+    <a class="skip" href="#install">Skip to install</a>
+
+    <header class="bar">
+      <nav aria-label="Sections">
+        <a class="home" href="#top">omaprox</a>
+        <span class="spaces"></span>
+      </nav>
+      <time></time>
+      <div class="tray">
+        <a class="github" href="https://github.com/AndresSM415/omaprox">GitHub<span class="stars" hidden></span></a>
+        <button class="themes-button" aria-haspopup="true" aria-expanded="false">theme</button>
+        <button class="omaprox" aria-label="Omaprox: open or close the panel" aria-expanded="false"></button>
+      </div>
+      <div class="themes" hidden></div>
+    </header>
+
+    <div class="back">
+        <svg class="skyline" viewBox="-180 -285 440 540" role="img" aria-label="The cluster: two hosts, seven containers and four VMs, each as high as the memory it uses"></svg>
+    </div>
+
+    <main id="top">
+      <section class="beat hero" data-beat="tour">
+        <div class="text">
+          <h1>Your Proxmox, in&nbsp;the&nbsp;bar.</h1>
+          <p>Every container and VM, one click away. Open a shell, start a guest, see what broke, and get back to what you were doing.</p>
+          <div class="command"><code>omarchy plugin add https://github.com/AndresSM415/omaprox.git --enable</code><button data-copy>Copy</button></div>
+          <p class="live"><b>That panel is live.</b> It runs the plugin's own code on a made-up cluster. <span class="hands">Take the mouse, or press <kbd>j</kbd> <kbd>k</kbd> <kbd>t</kbd> <kbd>s</kbd> <kbd>/</kbd></span><span class="fingers">Tap a guest for its page, hold it for a shell.</span></p>
+        </div>
+      </section>
+
+      <div class="desk">
+        <div class="panel" tabindex="-1" role="region" aria-label="Omaprox, live"></div>
+        <div class="windows"></div>
+        <div class="toasts" aria-live="polite"></div>
+      </div>
+
+      <section class="beat" data-beat="alerts">
+        <div class="text">
+          <h2>What's wrong comes first.</h2>
+          <p>Memory running out, a disk filling up, a guest that should be on and isn't. When nothing is wrong, the section isn't there.</p>
+        </div>
+      </section>
+
+      <section class="beat" data-beat="session">
+        <div class="text">
+          <h2><span class="hands">Right click,</span><span class="fingers">Press and hold,</span> and you're in.</h2>
+          <p>A shell in a container, SSH to a VM, a remote desktop to Windows.<span class="hands"> Try the one that opened: it answers.</span></p>
+        </div>
+      </section>
+
+      <section class="beat" data-beat="power">
+        <div class="text">
+          <h2>On and off, from the bar.</h2>
+          <p>Start, shut down, reboot. It asks before it stops anything, and the buttons only exist if you gave it the right to.</p>
+        </div>
+      </section>
+
+      <section class="beat" data-beat="history">
+        <div class="text">
+          <h2>So what happened at 3&nbsp;a.m.?</h2>
+          <p>The last hour, day or week of every guest and host. <span class="hands">Point at</span><span class="fingers">Touch</span> the spike to read it.</p>
+        </div>
+      </section>
+
+      <section class="beat" data-beat="news">
+        <div class="text">
+          <h2>You don't have to look.</h2>
+          <p>A guest stops, a host goes quiet, storage fills up: you get a message. Not for what you turned off yourself.</p>
+        </div>
+      </section>
+
+      <section class="beat" data-beat="settings">
+        <div class="text">
+          <h2>Set it the way you like.</h2>
+          <p>Every switch here works. Hide the guests that are off, or put the running ones first, and watch the list.</p>
+          <div class="swatches" aria-label="Omarchy themes"></div>
+          <p class="fine">It follows your Omarchy theme. So does this page.</p>
+        </div>
+      </section>
+
+      <section class="beat last" id="install" data-beat="install">
+        <div class="text">
+          <h2>Yours in two minutes.</h2>
+          <ol>
+            <li><b>Add it.</b><div class="command"><code>omarchy plugin add https://github.com/AndresSM415/omaprox.git --enable</code><button data-copy>Copy</button></div></li>
+            <li><b>Click the icon.</b> It gives you the commands to run on Proxmox.</li>
+            <li><b>Paste what they printed.</b> It tries the connection, and saves it only if it works.</li>
+          </ol>
+          <ul class="facts">
+            <li>Looks only, until you allow more</li>
+            <li>The token stays on your computer</li>
+            <li>Never skips Proxmox's certificate</li>
+            <li>Free, open source, MIT</li>
+          </ul>
+          <p class="fine">Needs Omarchy 4.6 or later. <a href="https://github.com/AndresSM415/omaprox">Source and guide on GitHub</a></p>
+        </div>
+      </section>
+    </main>
+
+    <div class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L9.6 19z" /></svg><span></span></div>
+    <noscript><p class="no-script">The live panel needs JavaScript. Everything about Omaprox is on <a href="https://github.com/AndresSM415/omaprox">GitHub</a>.</p></noscript>
+    <script type="module" src="/src/main.js"></script>
   </body>
 </html>

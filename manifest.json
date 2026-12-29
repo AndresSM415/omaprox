@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.andressm415.omaprox",
   "name": "Omaprox",
-  "version": "0.3.8",
+  "version": "1.0.0",
   "author": "AndresSM415",
   "license": "MIT",
-  "description": "Read-only Proxmox VE dashboard in the Omarchy bar: every container and VM with a status LED, per-guest stats, and one key to a console.",
+  "description": "Your Proxmox in the Omarchy bar: every container and VM at a glance, a shell or remote desktop in one click, graphs, notifications when something goes down, and power buttons if you allow them. Live demo: omaprox.andressm.com",
   "kinds": [
     "bar-widget"
   ],
@@ -15,7 +15,7 @@
   },
   "barWidget": {
     "displayName": "Omaprox",
-    "description": "Browse every LXC and QEMU guest on a Proxmox VE cluster with a status LED per row, drill into one for CPU, memory, disk and network, and open a console — pct enter for containers, SSH for Linux VMs, xfreerdp3 for Windows. Nothing in the panel starts, stops or reconfigures a guest.",
+    "description": "Every container and VM on your Proxmox with its status. Right click one for SSH, its console or its remote desktop; left click for its CPU, memory, disk and network, with graphs of the last hour, day or week. Alerts and desktop notifications when a guest or host goes down or storage fills up. With a read-only token nothing in the panel starts, stops or changes a guest; allow it, and there are buttons to start, shut down, reboot and suspend, which ask before anything that could lose work.",
     "category": "System",
     "aliases": [
       "proxmox",
@@ -36,9 +36,15 @@
       "lxcConsoleCommand": "",
       "vmConsoleCommand": "",
       "rdpCommand": "",
+      "graphs": "CPU and memory",
+      "graphRange": "Hour",
+      "notifications": "On",
       "memWarnPercent": 90,
+      "storageWarnPercent": 85,
       "smoothMeters": "On",
       "showRunningCount": "On",
+      "runningFirst": "Off",
+      "hideStopped": "Off",
       "showTemplates": "Off",
       "agentAddresses": "Off"
     },
@@ -113,8 +119,43 @@
         "key": "rdpCommand",
         "type": "string",
         "label": "Windows VM console command",
-        "description": "Launched directly, not in a terminal. Same placeholders. Blank uses: xfreerdp3 /v:{address} /dynamic-resolution +clipboard",
+        "description": "Runs in a floating terminal, with any client you like. Same placeholders. Blank opens xfreerdp3 without a terminal, and asks for the credentials once.",
         "defaultValue": ""
+      },
+      {
+        "key": "graphs",
+        "type": "enum",
+        "label": "Graphs on a page",
+        "description": "History on the page of a guest or a host. All adds the network and the disks to CPU and memory.",
+        "options": [
+          "Off",
+          "CPU and memory",
+          "All"
+        ],
+        "defaultValue": "CPU and memory"
+      },
+      {
+        "key": "graphRange",
+        "type": "enum",
+        "label": "Graphs start with the last",
+        "description": "How far back the graphs go when a page opens. The buttons on the page change it while you look.",
+        "options": [
+          "Hour",
+          "Day",
+          "Week"
+        ],
+        "defaultValue": "Hour"
+      },
+      {
+        "key": "notifications",
+        "type": "enum",
+        "label": "Desktop notifications",
+        "description": "A message when a guest or host goes down or storage fills up, while the panel is closed. Not for what you turned off from the panel itself.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "On"
       },
       {
         "key": "memWarnPercent",
@@ -125,6 +166,16 @@
         "max": 100,
         "step": 5,
         "defaultValue": 90
+      },
+      {
+        "key": "storageWarnPercent",
+        "type": "integer",
+        "label": "Storage warning (%)",
+        "description": "Storage fuller than this is listed under Needs attention. 0 turns it off.",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "defaultValue": 85
       },
       {
         "key": "smoothMeters",
@@ -149,6 +200,28 @@
         "defaultValue": "On"
       },
       {
+        "key": "runningFirst",
+        "type": "enum",
+        "label": "Running guests first",
+        "description": "Lists guests that are turned off after the others, at the end of their section. Off, every section is in vmid order.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "Off"
+      },
+      {
+        "key": "hideStopped",
+        "type": "enum",
+        "label": "Hide guests that are off",
+        "description": "Leaves guests that are turned off out of the list. Searching still finds them, and one set to start with its host still shows as an alert.",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "Off"
+      },
+      {
         "key": "showTemplates",
         "type": "enum",
         "label": "List templates",
@@ -163,7 +236,7 @@
         "key": "agentAddresses",
         "type": "enum",
         "label": "Read VM addresses from the guest agent",
-        "description": "Off by default: this is the one call that needs VM.Monitor rather than VM.Audit, so leaving it Off keeps the token strictly read-only. With it Off, a VM console falls back to the guest's name as a hostname.",
+        "description": "Off by default: this is the one call that needs more than VM.Audit. PVEAuditor is enough on Proxmox 9; Proxmox 8 also needs VM.Monitor. With it Off, a VM console falls back to the guest's name as a hostname.",
         "options": [
           "Off",
           "On"

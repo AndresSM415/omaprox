@@ -2,11 +2,11 @@
 # Forget everything locally cached for one guest's console, so the next
 # connection asks from scratch.
 #
-#   omaprox-forget <vmid> [address]
+#   omaprox-forget <server> <vmid> [address]
 #
 # Clears everything the console prompt remembered about this guest: the
-# resolved address under this vmid in ~/.config/omaprox/addresses, the web page
-# under the same vmid in ~/.config/omaprox/webpages (both files are written by
+# address saved for this vmid on this server in ~/.config/omaprox/addresses, the
+# web page saved the same way in ~/.config/omaprox/webpages (both files are written by
 # bin/omaprox-ssh and bin/omaprox-rdp), and the RDP password saved in the login
 # keyring under whichever address is passed — the caller's live,
 # currently-resolved one, since that is the key those credentials were actually
@@ -24,12 +24,15 @@
 # something this plugin reaches for on your behalf.
 
 set -uo pipefail
+# So that [A-Za-z0-9] means those and not é or ² too, as the panel has it.
+export LC_ALL=C
 
-VMID=${1:-}
-ADDRESS=${2:-}
+SERVER=${1:-}
+VMID=${2:-}
+ADDRESS=${3:-}
 
 if [[ -z $VMID ]]; then
-  echo "usage: omaprox-forget <vmid> [address]" >&2
+  echo "usage: omaprox-forget <server> <vmid> [address]" >&2
   exit 2
 fi
 
@@ -38,6 +41,13 @@ fi
 # should not be treating as a key.
 if [[ ! $VMID =~ ^[0-9]+$ ]]; then
   echo "omaprox-forget: refusing a non-numeric vmid" >&2
+  exit 2
+fi
+
+# The Proxmox server the guest is on, as host:port. It is half of what the answers
+# below are filed under, so it is held to what a host can look like.
+if [[ -n $SERVER && ! $SERVER =~ ^[][A-Za-z0-9._:-]+$ ]]; then
+  echo "omaprox-forget: refusing a server that is not a host" >&2
   exit 2
 fi
 
@@ -56,23 +66,27 @@ if [[ -n $ADDRESS ]] && ! { [[ $ADDRESS =~ $ADDR_NAME_RE ]] || [[ $ADDRESS =~ $A
     { [[ $ADDRESS =~ $ADDR_V6_RE ]] && [[ $ADDRESS == *:*:* ]]; }; }; then
   ADDRESS=""
 fi
+# bin/omaprox-rdp files what it saves for an IPv6 address under [address].
+[[ $ADDRESS =~ $ADDR_V6_RE && $ADDRESS == *:*:* ]] && ADDRESS="[$ADDRESS]"
 
-# Drop one key's line from one of the `key = value` stores — the vmid unless
-# another key is given. Returns 0 only when there was something there, so the
+# Drop one key's line from one of the `key = value` stores, or, with no key
+# given, everything saved for this guest: under any name it has had here, and
+# under its number alone, as before 1.0.0. Returns 0 only when there was something there, so the
 # caller can report what actually happened rather than what it attempted.
 drop_line() {
-  local file=$1 key=${2:-$VMID} tmp before after
+  local file=$1 key=${2:-$VMID} start="" tmp before after
+  [[ -z ${2:-} && -n $SERVER ]] && start=$SERVER/$VMID/
   [[ -f $file ]] || return 1
   # The key is compared as a literal string, the same way bin/omaprox-rdp and
   # bin/omaprox-ssh read these files — never interpolated into a regex.
   before=$(wc -l <"$file") || return 1
   tmp=$(mktemp "$file.XXXXXX") || return 1
-  awk -v k="$key" '
+  awk -v k="$key" -v s="$start" '
     { eq = index($0, "=")
       if (eq > 0) {
         key = substr($0, 1, eq - 1)
         gsub(/^[ \t]+|[ \t]+$/, "", key)
-        if (key == k) next
+        if (key == k || (s != "" && index(key, s) == 1)) next
       }
       print }' "$file" >"$tmp" || { rm -f "$tmp"; return 1; }
   after=$(wc -l <"$tmp")

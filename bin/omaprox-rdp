@@ -2,7 +2,7 @@
 # Open a remote desktop, asking for an address and credentials once each and
 # remembering both.
 #
-#   omaprox-rdp [--vmid N] <address> <label> [extra xfreerdp args...]
+#   omaprox-rdp [--vmid N] [--user NAME] <address> <label> [extra xfreerdp args...]
 #
 # Run with no terminal attached (which is how the bar launches it) this is
 # silent when it already knows the address and the credentials: the desktop
@@ -36,7 +36,20 @@
 
 set -uo pipefail
 
+# Where files go that are only needed for a moment: the session's own folder, or
+# one in the home folder. Never /tmp, which everyone on the computer can write to.
+PRIVATE=${XDG_RUNTIME_DIR:-}
+if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
+  PRIVATE=${XDG_CACHE_HOME:-$HOME/.cache}/omaprox
+  mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 1; }
+fi
+
+SERVER=""
 VMID=""
+# The username to offer when none is saved for the address (the rdpUser
+# setting). Only ever an offer: a second /u: beside the one a saved password
+# belongs to would send that password under another name.
+DEFAULT_USER=""
 while [[ ${1:-} == --* ]]; do
   case $1 in
     # Everything after this is data. The panel emits it, and without it a
@@ -44,9 +57,15 @@ while [[ ${1:-} == --* ]]; do
     # say — re-entered this loop and took its value from the argument after
     # it, which is the guest's name.
     --) shift; break ;;
+    --server)
+      [[ $# -ge 2 ]] || { echo "--server needs a value" >&2; exit 2; }
+      SERVER=$2; shift 2 ;;
     --vmid)
       [[ $# -ge 2 ]] || { echo "--vmid needs a value" >&2; exit 2; }
       VMID=$2; shift 2 ;;
+    --user)
+      [[ $# -ge 2 ]] || { echo "--user needs a value" >&2; exit 2; }
+      DEFAULT_USER=$2; shift 2 ;;
     *) break ;;
   esac
 done
@@ -57,6 +76,13 @@ done
 # that can be read as code rather than as a name.
 if [[ -n $VMID && ! $VMID =~ ^[0-9]+$ ]]; then
   echo "omaprox-rdp: refusing a non-numeric vmid" >&2
+  exit 2
+fi
+
+# The Proxmox server the guest is on, as host:port. It is half of what the answers
+# below are filed under, so it is held to what a host can look like.
+if [[ -n $SERVER ]] && ! (LC_ALL=C; [[ $SERVER =~ ^[][A-Za-z0-9._:-]+$ ]]); then
+  echo "omaprox-rdp: refusing a server that is not a host" >&2
   exit 2
 fi
 
@@ -71,28 +97,54 @@ EXTRA_ARGS=("$@")
 # relaunches itself through uwsm-app, which hands its arguments to systemd and
 # so substitutes ${VAR} and $$ in them. A name is letters, digits and . _ - (an
 # address label adds : [ ]); nothing else survives. The panel checks names too
-# (Api.consoleValueError); this holds for any other caller.
+# (consoleValueError in console/console.mjs); this holds for any other caller.
 LABEL=${LABEL//[^A-Za-z0-9._:\[\]-]/}
 
 if [[ -z $ADDRESS && -z $VMID ]]; then
-  echo "usage: omaprox-rdp [--vmid N] <address> <label> [xfreerdp args...]" >&2
+  echo "usage: omaprox-rdp [--server HOST:PORT --vmid N] <address> <label> [xfreerdp args...]" >&2
   exit 2
 fi
 
 ADDRESSES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/addresses
 # The guest's own web page, kept beside the addresses in a second file of the
 # same shape rather than as a second column in the first one. Two files of
-# `vmid = value` need no format, no parser and no migration; one file of
-# `vmid = address, url` needs all three the moment a URL contains a comma.
+# `key = value` need no format and no parser; one file of `key = address, url`
+# needs both the moment a URL contains a comma.
 WEBPAGES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/webpages
 
-# `vmid = value`, one per line — the same store bin/omaprox-ssh writes to and
-# the same `key = value` shape as the token file.
+# `server/vmid/name = value`, one per line. A vmid alone would name a different
+# machine on another server, and on this one once the guest was deleted and its
+# number used again. console/console.mjs builds the same key (storeKey). Run by
+# hand without a server, the vmid is all there is to go by.
+guest_key() {
+  if [[ -n $SERVER && -n $LABEL ]]; then printf '%s' "$SERVER/$VMID/$LABEL"; else printf '%s' "$VMID"; fi
+}
+
+# The same store bin/omaprox-ssh writes to.
 # The key is compared as a literal string, never interpolated into a regex or
 # a sed script. `awk -v` hands it over as data, so a key is only ever a name.
 lookup_in() {
   [[ -n $VMID ]] || return 1
-  lookup_kv "$1" "$VMID"
+  lookup_kv "$1" "$(guest_key)"
+}
+
+# What was answered for this number when it may have been another machine: the
+# guest had another name then, or it was saved before 1.0.0, which did not write
+# down the server. Never used as it is, only offered at the prompt.
+old_in() {
+  [[ -n $VMID && $(guest_key) != "$VMID" && -f $1 ]] || return 1
+  local v
+  v=$(awk -v k="$(guest_key)" -v n="$VMID" -v s="$SERVER/$VMID/" '
+        { eq = index($0, "=")
+          if (eq == 0) next
+          key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
+          gsub(/^[ \t]+|[ \t]+$/, "", key)
+          sub(/^[ \t]+/, "", val)
+          if (key == n) plain = val
+          else if (key != k && index(key, s) == 1) named = val }
+        END { print (named != "" ? named : plain) }' "$1")
+  [[ -n $v ]] || return 1
+  printf '%s' "$v"
 }
 
 # The same, keyed by anything: the certificate pins below are filed under the
@@ -116,9 +168,12 @@ lookup_kv() {
 # this" and "never set this" leave the file in the same state.
 store_in() {
   [[ -n $VMID ]] || return 0
-  store_kv "$1" "$VMID" "$2"
+  # One per guest: what was saved for this number before goes, whatever name it
+  # was under.
+  store_kv "$1" "$(guest_key)" "$2" "$VMID" "$SERVER/$VMID/"
 }
 
+# The last two are optional: another key to drop, and how the keys start that go too.
 store_kv() {
   [[ -n $2 ]] || return 0
   # One entry is one line. A value carrying a newline would write a second
@@ -133,12 +188,12 @@ store_kv() {
   mkdir -p "$(dirname "$1")"
   local tmp
   tmp=$(mktemp "$1.XXXXXX") || return 1
-  { [[ -f $1 ]] && awk -v k="$2" '
+  { [[ -f $1 ]] && awk -v k="$2" -v n="${4:-$2}" -v s="${5:-}" '
         { eq = index($0, "=")
           if (eq > 0) {
             key = substr($0, 1, eq - 1)
             gsub(/^[ \t]+|[ \t]+$/, "", key)
-            if (key == k) next
+            if (key == k || key == n || (s != "" && index(key, s) == 1)) next
           }
           print }' "$1"
     [[ -n $3 ]] && printf '%s = %s\n' "$2" "$3"; } >"$tmp"
@@ -159,10 +214,21 @@ ADDR_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'
 ADDR_V6_BRACKET_RE='^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$'
 ADDR_V6_RE='^[0-9A-Fa-f:.]+$'
 valid_address() {
+  # In most languages a range like [A-Za-z0-9] also matches é, ² and other
+  # lookalikes. The panel's rule does not, and this is meant to be the same one.
+  local LC_ALL=C
   [[ $1 =~ $ADDR_NAME_RE ]] && return 0
   [[ $1 =~ $ADDR_V6_BRACKET_RE ]] && return 0
   [[ $1 =~ $ADDR_V6_RE && $1 == *:*:* ]] && return 0
   return 1
+}
+
+# An IPv6 address always goes by its bracketed form here. Without the brackets
+# its last group reads as a port, to reachable() below and to FreeRDP alike.
+# bin/omaprox-forget writes it the same way, since this is what the saved
+# password and the certificate are filed under.
+bracket_v6() {
+  if [[ $1 =~ $ADDR_V6_RE && $1 == *:*:* ]]; then printf '[%s]' "$1"; else printf '%s' "$1"; fi
 }
 
 # Fill in from the store before anything else runs, so a vmid that has already
@@ -175,6 +241,7 @@ if [[ -n $ADDRESS ]] && ! valid_address "$ADDRESS"; then
   echo "omaprox-rdp: ignoring $(printf '%q' "$ADDRESS"): not a hostname or IP address" >&2
   ADDRESS=""
 fi
+ADDRESS=$(bracket_v6 "$ADDRESS")
 
 # The certificate you confirmed for each address: `address = sha256 fingerprint`.
 PINS_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/rdp-certs
@@ -324,6 +391,10 @@ freerdp_env() {
     "$trust/certificates.json" "$trust/settings-defaults-client.json"
     "$FREERDP_HOME/no-ca" "$FREERDP_HOME/no-ca.pem")
   mkdir -p -- "$trust" || return 1
+  # One at a time: two desktops opened together would empty and refill the same
+  # folder under each other. The lock goes when this function's subshell ends.
+  local lock
+  exec {lock}>"$FREERDP_HOME/lock" && flock -w 5 "$lock" || return 1
   rm -rf -- "${gone[@]}" 2>/dev/null
   for p in "${gone[@]}"; do
     if [[ -e $p || -L $p ]]; then return 1; fi
@@ -392,7 +463,11 @@ reachable() {
   timeout 6 bash -c 'exec 3<>"$1"' _ "/dev/tcp/$host/$port" 2>/dev/null
 }
 
-REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|ACCESS_DENIED|AUTHENTICATION_FAILED)"
+REFUSED_RE="ERRCONNECT_(LOGON_FAILURE|WRONG_PASSWORD|AUTHENTICATION_FAILED)"
+# Refused for the account's sake and not the password's: locked out, disabled,
+# expired, not allowed at this hour. The password may well be right, so a saved
+# one is kept.
+ACCOUNT_RE="ERRCONNECT_(ACCOUNT_[A-Z_]+|PASSWORD_[A-Z_]+|LOGON_TYPE_NOT_GRANTED|ACCESS_DENIED)"
 # The certificate is not the pinned one. FreeRDP aborts the TLS handshake
 # within milliseconds, before CredSSP sends anything, but does not always exit
 # afterwards, so this has to be matched rather than waited out.
@@ -423,13 +498,17 @@ probe_fingerprint() {
   local log fp envlines rc
   envlines=$(freerdp_env); rc=$?
   ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
-  log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/omaprox-rdp.probe.XXXXXX") || return 1
+  log=$(mktemp "$PRIVATE/omaprox-rdp.probe.XXXXXX") || return 1
+  # This runs in a subshell of its own, so these go when it does.
+  trap 'rm -f -- "$log"; exit 130' INT TERM HUP
   local -a certopts trustenv
   mapfile -t certopts < <(cert_args "")
   mapfile -t trustenv <<<"$envlines"
-  setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
+  # In the background and waited for, so that Ctrl-C is acted on at once.
+  { setsid -w timeout 10 env -u FREERDP_ASKPASS "${trustenv[@]}" xfreerdp3 "/v:$ADDRESS" \
     /u:omaprox-probe /p:omaprox-probe "${certopts[@]}" \
-    /auth-pkg-list:none,ntlm +auth-only </dev/null 2>&1 | capped_log "$log"
+    /auth-pkg-list:none,ntlm +auth-only </dev/null 2>&1 | capped_log "$log"; } &
+  wait "$!"
   fp=$(grep -oE "$FINGERPRINT_RE" "$log" | head -1)
   rm -f "$log"
   fp=${fp##* }
@@ -473,7 +552,8 @@ confirm_fingerprint() {
 # 5 = a system FreeRDP policy is present, so nothing was started for either,
 # 6 = connected to a machine that does not use NLA, so the password was never
 # checked, 7 = still connecting with no verdict after the watch window,
-# 8 = FreeRDP ended without a verdict. Only 0 is a login worth remembering.
+# 8 = FreeRDP ended without a verdict, 9 = Windows refused the account rather
+# than the password. Only 0 is a login worth remembering, only 1 one to forget.
 #
 # There is deliberately no separate +auth-only probe. Authenticating, dropping
 # the connection and immediately reconnecting makes Windows spend a minute or
@@ -481,6 +561,18 @@ confirm_fingerprint() {
 # hangs there. Connecting once and reading the outcome as it happens costs
 # nothing and keeps the session instant.
 #
+# Ctrl-C, or closing the terminal, while it is still being watched means "do not
+# connect": abandon() ends the connection as well as this script. Once there is
+# a verdict the session is on its own, and outlives both.
+WATCHED=""
+SCRATCH=()
+abandon() {
+  # The session leads a process group of its own (setsid): all of it goes.
+  [[ -n $WATCHED ]] && kill -- "-$WATCHED" 2>/dev/null
+  rm -f -- "${SCRATCH[@]}"
+  echo
+  exit 130
+}
 launch_watched() {
   reachable || return 2
 
@@ -490,10 +582,11 @@ launch_watched() {
   envlines=$(freerdp_env); rc=$?
   ((rc == 0)) || { ((rc == 5)) && return 5; return 4; }
 
-  local tmpbase=${XDG_RUNTIME_DIR:-/tmp}
   local log args_file waited=0
-  log=$(mktemp "$tmpbase/omaprox-rdp.log.XXXXXX") || return 2
-  args_file=$(mktemp "$tmpbase/omaprox-rdp.args.XXXXXX") || { rm -f "$log"; return 2; }
+  log=$(mktemp "$PRIVATE/omaprox-rdp.log.XXXXXX") || return 2
+  args_file=$(mktemp "$PRIVATE/omaprox-rdp.args.XXXXXX") || { rm -f "$log"; return 2; }
+  SCRATCH=("$log" "$args_file")
+  trap abandon INT TERM HUP
 
   # The args — password included — never touch a process command line. They are
   # written to a 0600 file by the shell builtin (no child process, so nothing
@@ -501,7 +594,8 @@ launch_watched() {
   # through /args-from:stdin, and the name is unlinked the moment the descriptor
   # is open, so the secret spends as little time on disk as it takes FreeRDP to
   # consume it.
-  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { rm -f "$log" "$args_file"; return 1; }
+  # Not a refusal by the machine: 8, so that a saved password is not forgotten.
+  emit_args "$1" "$2" "$3" "$4" >"$args_file" || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 8; }
 
   # setsid so the session survives this script and the terminal that ran it.
   # The shell records FreeRDP's own pid, so a session refused at the handshake
@@ -514,7 +608,8 @@ launch_watched() {
   # with its own stdio on /dev/null, so a terminal or pipe that started this
   # script is not kept open by it.
   local pidfile
-  pidfile=$(mktemp "$tmpbase/omaprox-rdp.pid.XXXXXX") || { rm -f "$log" "$args_file"; return 2; }
+  pidfile=$(mktemp "$PRIVATE/omaprox-rdp.pid.XXXXXX") || { trap - INT TERM HUP; rm -f "$log" "$args_file"; return 2; }
+  SCRATCH+=("$pidfile")
   local -a trustenv
   mapfile -t trustenv <<<"$envlines"
   setsid env "${trustenv[@]}" WLOG_FILTER=com.freerdp.core.rdp:DEBUG \
@@ -525,6 +620,7 @@ launch_watched() {
       echo $! >"$3"
       exec 3<&-
       wait' _ "$args_file" "$log" "$pidfile" </dev/null >/dev/null 2>&1 &
+  WATCHED=$!
 
   local pid="" verdict=7
   while ((waited < WATCH_STEPS)); do
@@ -534,6 +630,7 @@ launch_watched() {
       verdict=3; break
     fi
     if grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1; break; fi
+    if grep -qE "$ACCOUNT_RE" "$log" 2>/dev/null; then verdict=9; break; fi
     if grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0; break; fi
     if grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6; break; fi
     if [[ -n $pid ]] && ! kill -0 "$pid" 2>/dev/null; then
@@ -543,6 +640,7 @@ launch_watched() {
       sleep 0.3
       if grep -qE "$CERT_REFUSED_RE" "$log" 2>/dev/null; then verdict=3
       elif grep -qE "$REFUSED_RE" "$log" 2>/dev/null; then verdict=1
+      elif grep -qE "$ACCOUNT_RE" "$log" 2>/dev/null; then verdict=9
       elif grep -qF "$AUTH_OK_RE" "$log" 2>/dev/null; then verdict=0
       elif grep -qF "$NO_NLA_RE" "$log" 2>/dev/null; then verdict=6
       else verdict=8; fi
@@ -551,6 +649,18 @@ launch_watched() {
     sleep 0.25
     ((waited++))
   done
+
+  trap - INT TERM HUP
+  WATCHED=""
+
+  # Which of the account's problems it was, for the terminal to say.
+  ACCOUNT_PROBLEM=""
+  if ((verdict == 9)); then
+    ACCOUNT_PROBLEM=$(grep -oE "$ACCOUNT_RE" "$log" | head -1)
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM#ERRCONNECT_}
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM,,}
+    ACCOUNT_PROBLEM=${ACCOUNT_PROBLEM//_/ }
+  fi
 
   # The log is dropped, not read further: capped_log keeps the session's
   # output from growing it, and the name goes now.
@@ -566,7 +676,7 @@ launch_watched() {
 # it feels like, and a VM with a docker bridge routinely offers 172.17.0.1 —
 # and before this, the only way to overrule one was to go and edit shell.json.
 ask() {
-  local default_user=$1 default_domain=$2 previous=$ADDRESS reply
+  local default_user=$1 default_domain=$2 previous=$ADDRESS offer=$ADDRESS reply
 
   echo
   echo "  $LABEL${ADDRESS:+  ·  $ADDRESS}"
@@ -576,15 +686,21 @@ ask() {
     echo "  No known address for $LABEL${VMID:+ (vmid $VMID)}."
     echo "  Asked once, then remembered in $ADDRESSES_FILE."
     echo
+    offer=$(old_in "$ADDRESSES_FILE") && valid_address "$offer" || offer=""
+    if [[ -n $offer ]]; then
+      echo "  Used before for number $VMID, maybe on another machine: $offer"
+      echo "  Press enter only if that is still $LABEL."
+      echo
+    fi
   fi
   while :; do
-    if [[ -n $ADDRESS ]]; then
-      read -rp "  Address [$ADDRESS]: " reply
+    if [[ -n $offer ]]; then
+      read -rp "  Address [$offer]: " reply
     else
       read -rp "  Address or hostname: " reply
     fi
     reply=${reply// /}
-    [[ -n $reply ]] || reply=$ADDRESS
+    [[ -n $reply ]] || reply=$offer
     if [[ -z $reply ]]; then
       echo "  No address entered — nothing to connect to." >&2
       exit 2
@@ -592,7 +708,7 @@ ask() {
     valid_address "$reply" && break
     echo "  That is not a hostname or IP address. Try again, or Ctrl-C to give up."
   done
-  ADDRESS=$reply
+  ADDRESS=$(bracket_v6 "$reply")
   if [[ $ADDRESS != "$previous" ]]; then
     store_address "$ADDRESS"
     # The keyring entry is filed under the address, so the credentials just
@@ -600,7 +716,7 @@ ask() {
     # first, then re-read: whatever is saved against the *new* address is what
     # should be prefilled below.
     set_schema
-    default_user=$(attribute username) || default_user=""
+    default_user=$(attribute username) || default_user=$DEFAULT_USER
     default_domain=$(attribute domain) || default_domain=""
   fi
 
@@ -610,7 +726,8 @@ ask() {
   else
     read -rp "  Username: " USERNAME
   fi
-  read -rsp "  Password: " PASSWORD
+  # No IFS: a space at either end of a password is part of it.
+  IFS= read -rsp "  Password: " PASSWORD
   echo
   # A local Windows account has no domain, which is the common case for a
   # workgroup PC, so blank is offered as the answer rather than demanded.
@@ -636,6 +753,9 @@ ask() {
       store_webpage "-"
     elif [[ -n $reply ]]; then
       WEBPAGE=$reply
+      store_webpage "$WEBPAGE"
+    elif [[ -n $WEBPAGE ]]; then
+      # Kept, and if it was an old answer, now this guest's.
       store_webpage "$WEBPAGE"
     fi
   fi
@@ -665,15 +785,17 @@ if [[ ! -t 0 ]]; then
       case $? in
         0) remember "$USERNAME" "$DOMAIN" "$PASSWORD"; exit 0 ;; # login accepted, migrate any legacy entry
         6|7) exit 0 ;;        # session up, login not confirmed: nothing saved, nothing forgotten
-        2|3|4|5|8) ;;         # host down, certificate changed, no FreeRDP home, system policy or no verdict — the terminal says which; the password is not the problem
+        2|3|4|5|8|9) ;;       # host down, certificate changed, no FreeRDP home, system policy, no verdict or a refused account — the terminal says which; the password is not the problem
         *) forget ;;          # refused — stop trying them and ask again
       esac
     fi
   fi
 
   vmid_args=()
-  [[ -n $VMID ]] && vmid_args=(--vmid "$VMID")
-  quoted=$(printf '%q ' "$0" ${vmid_args[@]+"${vmid_args[@]}"} "$ADDRESS" "$LABEL" \
+  [[ -n $SERVER ]] && vmid_args+=(--server "$SERVER")
+  [[ -n $VMID ]] && vmid_args+=(--vmid "$VMID")
+  [[ -n $DEFAULT_USER ]] && vmid_args+=(--user "$DEFAULT_USER")
+  quoted=$(printf '%q ' "$0" ${vmid_args[@]+"${vmid_args[@]}"} -- "$ADDRESS" "$LABEL" \
     ${EXTRA_ARGS+"${EXTRA_ARGS[@]}"})
   exec setsid uwsm-app -- xdg-terminal-exec \
     --app-id=org.omarchy.terminal \
@@ -690,10 +812,10 @@ set_schema
 
 ((HAVE_KEYRING)) || echo "  secret-tool not found — credentials cannot be saved."
 
-USERNAME=$(attribute username) || USERNAME=""
+USERNAME=$(attribute username) || USERNAME=$DEFAULT_USER
 DOMAIN=$(attribute domain) || DOMAIN=""
 PASSWORD=""
-WEBPAGE=$(lookup_webpage) || WEBPAGE=""
+WEBPAGE=$(lookup_webpage) || WEBPAGE=$(old_in "$WEBPAGES_FILE" | tr -d '[:cntrl:]') || WEBPAGE=""
 # "-" is the stored marker for "asked, declined" that keeps bin/omaprox-ssh
 # from asking again; as a prefill it is not an answer, it is the absence of one.
 [[ $WEBPAGE == "-" ]] && WEBPAGE=""
@@ -816,6 +938,15 @@ for attempt in 1 2 3; do
       echo "ended"
       echo
       echo "  The connection ended before the login was confirmed. Nothing was saved."
+      echo
+      read -rp "  press enter to close "
+      exit 1
+      ;;
+    9)
+      echo "refused"
+      echo
+      echo "  Windows refused this account, not the password: $ACCOUNT_PROBLEM."
+      echo "  Nothing saved was changed. Fix the account in Windows, then try again."
       echo
       read -rp "  press enter to close "
       exit 1

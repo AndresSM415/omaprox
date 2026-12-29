@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Turn a Proxmox host on over the network (Wake-on-LAN), and keep the address
+# that takes for when the host is off and cannot be asked.
+#
+#   omaprox-wake <host> <mac>                      send one wake-up signal
+#   omaprox-wake --remember <host> <mac> <name>    keep the address
+#   omaprox-wake --forget <host>                   drop it again
+#   omaprox-wake --near <host>                     whether it is on this network
+#
+# The signal is a broadcast, so it only reaches a host on this computer's own
+# network: not through a router, a VPN or Tailscale. That is checked first and
+# reported, rather than sent into nowhere. Nothing ever answers a wake-up
+# signal, so exit 0 means sent, not woken.
+#
+# Exit: 0 done, 2 bad arguments, 3 the host's address is unknown, 4 the host is
+# not on this computer's network, 5 sending or storing failed.
+
+set -uo pipefail
+# So that [A-Za-z0-9] means those and not é or ² too, as the panel has it.
+export LC_ALL=C
+
+MODE=send
+case ${1:-} in
+  --remember) MODE=remember; shift ;;
+  --forget) MODE=forget; shift ;;
+  --near) MODE=near; shift ;;
+esac
+[[ ${1:-} == -- ]] && shift
+
+HOST=${1:-}
+MAC=${2:-}
+NAME=${3:-}
+
+# Both the address and the name come from Proxmox, so both are held to what
+# they are allowed to be before they reach a file or a command.
+[[ $HOST =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "not a host name or IPv4 address" >&2; exit 2; }
+if [[ $MODE != forget && $MODE != near && ! $MAC =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+  echo "not a network card address" >&2
+  exit 2
+fi
+if [[ $MODE == remember && ! $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "not a node name" >&2
+  exit 2
+fi
+
+# `host = mac name`, one per line, in the shape of the other stores here.
+STORE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/wake
+
+if [[ $MODE == remember || $MODE == forget ]]; then
+  [[ $MODE == forget && ! -f $STORE ]] && exit 0
+  mkdir -p "$(dirname "$STORE")" || exit 5
+  tmp=$(mktemp "$STORE.XXXXXX") || exit 5
+  trap 'rm -f "$tmp"' EXIT
+  if [[ -f $STORE ]]; then
+    awk -v k="$HOST" '
+      { eq = index($0, "=")
+        if (eq > 0) {
+          key = substr($0, 1, eq - 1)
+          gsub(/^[ \t]+|[ \t]+$/, "", key)
+          if (key == k) next
+        }
+        print }' "$STORE" >"$tmp" || exit 5
+  fi
+  if [[ $MODE == remember ]]; then
+    printf '%s = %s %s\n' "$HOST" "$MAC" "$NAME" >>"$tmp" || exit 5
+  fi
+  mv "$tmp" "$STORE" || exit 5
+  exit 0
+fi
+
+IP=$HOST
+if [[ ! $IP =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+  IP=$(timeout 3 getent ahostsv4 "$HOST" | awk 'NR == 1 { print $1 }')
+  [[ -n $IP ]] || { echo "cannot find the address of $HOST" >&2; exit 3; }
+fi
+
+# The interface that reaches the host directly, and that network's broadcast
+# address. "via" means a router stands in between.
+ROUTE=$(LC_ALL=C ip -4 -o route get "$IP" 2>/dev/null) || { echo "no network" >&2; exit 4; }
+DEV=$(awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }' <<<"$ROUTE")
+SRC=$(awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' <<<"$ROUTE")
+BROADCAST=""
+if [[ $ROUTE != *" via "* && -n $DEV && -n $SRC ]]; then
+  BROADCAST=$(LC_ALL=C ip -4 -o addr show dev "$DEV" 2>/dev/null | awk -v src="$SRC" '
+    { split($4, a, "/")
+      if (a[1] == src) for (i = 5; i < NF; i++) if ($i == "brd") { print $(i + 1); exit } }')
+fi
+[[ -n $BROADCAST ]] || { echo "$HOST is not on this network" >&2; exit 4; }
+[[ $MODE == near ]] && exit 0
+
+# Six bytes of 0xff and the address sixteen times, to UDP port 9. Perl because
+# Omarchy always has it and bash cannot send a broadcast.
+perl -MSocket -e '
+  my ($mac, $to) = @ARGV;
+  $mac =~ tr/://d;
+  socket(my $s, PF_INET, SOCK_DGRAM, 17) or die "$!\n";
+  setsockopt($s, SOL_SOCKET, SO_BROADCAST, 1) or die "$!\n";
+  my $signal = ("\xff" x 6) . (pack("H12", $mac) x 16);
+  defined(send($s, $signal, 0, pack_sockaddr_in(9, inet_aton($to)))) or die "$!\n";
+' "$MAC" "$BROADCAST" || exit 5

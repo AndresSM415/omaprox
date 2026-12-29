@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Try a connection to Proxmox, and keep it only if it works.
+#
+#   omaprox-setup <token file> [<CA file from the settings>]
+#
+# Reads on stdin, because a token in an argument would show in the process list:
+#   host = <address, as it is to be saved>
+#   url = <the request that asks Proxmox what the token may do>
+#   token = <user@realm!name=secret>
+#   and then the cluster's CA certificate, if there is one
+#
+# The token is sent only to a server whose certificate checks out: against the
+# certificate just given, or the one saved before, or the system's own CAs. There
+# is no way to skip that. Nothing is written until Proxmox has accepted the
+# token, and then the token and the certificate change together or not at all, so
+# a setup that worked is never lost to one that does not.
+#
+# SIGTERM takes it back, up to the moment it starts saving. The panel runs it
+# under timeout, which passes that on to curl as well.
+#
+# Prints "power" when the token may use the power buttons, "look" when not.
+# Exit: 0 saved, 2 bad input, 3 no answer, 4 another certificate, 5 the
+# certificate is not made out to this address, 6 token refused, 7 the token may
+# see nothing, 8 Proxmox answered with an error, 9 could not save, 10 no
+# certificate to check with.
+
+set -uo pipefail
+umask 077
+# So that [A-Za-z0-9] means those and not é or ² too, as the panel has it.
+export LC_ALL=C
+
+# Where files go that are only needed for a moment: the session's own folder, or
+# one in the home folder. Never /tmp, which everyone on the computer can write to.
+PRIVATE=${XDG_RUNTIME_DIR:-}
+if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
+  PRIVATE=${XDG_CACHE_HOME:-$HOME/.cache}/omaprox
+  mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 9; }
+fi
+
+TOKEN_FILE=${1:-}
+OWN_CA=${2:-}
+[[ -n $TOKEN_FILE && $TOKEN_FILE != *$'\n'* && $OWN_CA != *$'\n'* ]] || { echo "usage: omaprox-setup <token file> [<CA file>]" >&2; exit 2; }
+
+HOST="" URL="" TOKEN="" PEM=""
+while IFS= read -r line; do
+  if [[ -n $PEM || $line == "-----BEGIN CERTIFICATE-----" ]]; then PEM+=$line$'\n'; continue; fi
+  case $line in
+    "host = "*) HOST=${line#host = } ;;
+    "url = "*) URL=${line#url = } ;;
+    "token = "*) TOKEN=${line#token = } ;;
+  esac
+done < <(head -c 20000)
+
+# The panel has checked all of these. They are checked again here, by the thing
+# that sends and writes them.
+NAME='[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\]'
+HOST_RE="^($NAME)(:[0-9]{1,5})?\$"
+URL_RE="^https://($NAME):[0-9]{1,5}/api2/json/access/permissions\$"
+TOKEN_RE='^[^][:space:][:cntrl:]:/"'\''\\=!@]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+=[A-Za-z0-9-]{8,128}$'
+[[ $HOST =~ $HOST_RE && $URL =~ $URL_RE && $TOKEN =~ $TOKEN_RE ]] || exit 2
+
+WORK=$(mktemp -d "$PRIVATE/omaprox-setup.XXXXXX") || exit 9
+NEW_TOKEN="" NEW_CA="" OLD_CA=""
+trap 'rm -rf -- "$WORK"; rm -f -- "$NEW_TOKEN" "$NEW_CA" "$OLD_CA"' EXIT
+trap 'exit 130' INT TERM HUP
+
+DIR=$(dirname -- "$TOKEN_FILE")
+SAVED_CA=$DIR/pve-root-ca.pem
+if [[ -n $PEM ]]; then
+  printf '%s' "$PEM" >"$WORK/ca.pem"
+  openssl x509 -in "$WORK/ca.pem" -noout 2>/dev/null || exit 2
+fi
+
+# What to check the server's certificate with, best first. "" is the system.
+if [[ -n $OWN_CA ]]; then TRY=("$OWN_CA")
+elif [[ -n $PEM ]]; then TRY=("$WORK/ca.pem" "")
+elif [[ -s $SAVED_CA ]]; then TRY=("$SAVED_CA" "")
+else TRY=(""); fi
+
+quoted() { local v=${1//\\/\\\\}; printf '"%s"' "${v//\"/\\\"}"; }
+
+# curl's exit code; the answer in $WORK/answer and its HTTP status in $STATUS.
+STATUS=""
+ask() {
+  local rc
+  {
+    printf '%s\n' silent show-error 'max-time = 10' 'max-filesize = 2097152' 'proto = "=https"' \
+      "header = $(quoted "Authorization: PVEAPIToken=$TOKEN")" 'header = "Accept: application/json"' \
+      'write-out = "\n%{http_code}"' "url = $(quoted "$URL")"
+    [[ -n $1 ]] && printf 'cacert = %s\n' "$(quoted "$1")"
+  } | curl -q -K - 2>"$WORK/error" | head -c 2097200 >"$WORK/answer"
+  rc=${PIPESTATUS[1]}
+  STATUS=$(tail -n 1 "$WORK/answer")
+  return "$rc"
+}
+
+USED="" RC=0 WRONG_NAME=0
+for USED in "${TRY[@]}"; do
+  ask "$USED"; RC=$?
+  # Only a certificate that does not check out is worth trying another CA for.
+  [[ $RC == 60 || $RC == 77 ]] || break
+  grep -q -i 'subject name\|does not match\|hostname mismatch' "$WORK/error" && WRONG_NAME=1
+done
+case $RC in
+  0) ;;
+  60 | 77 | 2)
+    ((WRONG_NAME)) && exit 5
+    [[ -n $PEM || -n $OWN_CA || -s $SAVED_CA ]] && exit 4
+    exit 10 ;;
+  6 | 7 | 28 | 35 | 52 | 56) exit 3 ;;
+  *) exit 8 ;;
+esac
+case $STATUS in
+  200) ;;
+  401) exit 6 ;;
+  *) exit 8 ;;
+esac
+grep -q '"\(VM\|Sys\)\.Audit"' "$WORK/answer" || exit 7
+
+# From here on it is seen through: half of this would be a token and a
+# certificate that do not belong together, and no connection at all.
+trap '' INT TERM HUP
+
+# Writes stdin to a new file beside <path>, for moving over it, so a reader never
+# sees half of one. Prints its name.
+stage() {
+  local tmp
+  mkdir -p -- "$(dirname -- "$1")" && tmp=$(mktemp "$1.XXXXXX") || return 1
+  cat >"$tmp" || { rm -f -- "$tmp"; return 1; }
+  printf '%s' "$tmp"
+}
+# A link is followed, so a file kept somewhere else stays there. -T, because
+# moving onto a folder would otherwise put the file inside it and call that done.
+TOKEN_AT=$(readlink -m -- "$TOKEN_FILE") && CA_AT=$(readlink -m -- "$SAVED_CA") || exit 9
+NEW_TOKEN=$(printf 'host = %s\n%s\n' "$HOST" "$TOKEN" | stage "$TOKEN_AT") || exit 9
+
+UNDO=()
+if [[ -z $OWN_CA && -n $PEM && $USED == "$WORK/ca.pem" ]]; then
+  NEW_CA=$(stage "$CA_AT" <"$WORK/ca.pem") || exit 9
+  if [[ -e $CA_AT ]]; then
+    OLD_CA=$(mktemp "$CA_AT.XXXXXX") && cp -p -- "$CA_AT" "$OLD_CA" || exit 9
+    UNDO=(mv -fT -- "$OLD_CA" "$CA_AT")
+  else UNDO=(rm -f -- "$CA_AT"); fi
+  mv -fT -- "$NEW_CA" "$CA_AT" || exit 9
+elif [[ -z $OWN_CA && -z $USED && -e $SAVED_CA ]]; then
+  # The system's CAs vouch for this one, and the file here is for another
+  # Proxmox. Left in place it would be the one checked against, and refused.
+  mv -fT -- "$SAVED_CA" "$SAVED_CA.old" || exit 9
+  UNDO=(mv -fT -- "$SAVED_CA.old" "$SAVED_CA")
+fi
+mv -fT -- "$NEW_TOKEN" "$TOKEN_AT" || { ((${#UNDO[@]} == 0)) || "${UNDO[@]}"; exit 9; }
+
+grep -q '"VM\.PowerMgmt"' "$WORK/answer" && echo power || echo look

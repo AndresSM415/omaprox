@@ -4,7 +4,7 @@
   "description": "Development checks for Omaprox. Nothing in this folder is part of the plugin or runs inside the shell.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.api.json && tsc -p tsconfig.model.json",
+    "typecheck": "tsc -p tsconfig.json",
     "check:qml": "node check-qml.mjs",
     "check:sh": "for f in ../bin/*; do bash -n \"$f\" || exit 1; done",
     "test": "node --test",
