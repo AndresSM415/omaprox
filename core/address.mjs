@@ -86,6 +86,13 @@ export function hostAuthority(host) {
     .replace(/:\d+$/, "");
 }
 
+// The Proxmox server as saved answers name it: always with its port, and in one
+// case, so one server written two ways is still one.
+/** @param {string} host @returns {string} */
+export function serverKey(host) {
+  return normalizeHost(host).replace(/^https?:\/\//i, "").toLowerCase();
+}
+
 // The bare hostname, for the panel title. `pve01` reads as the name of the
 // thing you are looking at; `https://pve01.lan:8006` reads as a config value
 // that leaked into the UI.

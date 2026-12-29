@@ -270,9 +270,15 @@ dimmed and inert.
 **First time on a Linux VM or Windows VM**, if the guest agent has not
 reported an address and none is set in `shell.json`, the console opens in a
 terminal and asks for one — a hostname or IP, whatever actually resolves to
-that guest. It is remembered in `~/.config/omaprox/addresses`, keyed by
-vmid, so you are only asked once per guest. Containers never ask: `pct
+that guest. It is remembered in `~/.config/omaprox/addresses` under the
+Proxmox server, the vmid and the guest's name, so you are only asked once per
+guest. Rename a guest, or use its number again for another one, and you are
+asked again, with the old answer offered. Containers never ask: `pct
 enter` always targets the node they live on, not the container itself.
+
+Answers saved before 1.0.0 have only the vmid, which may be another machine on
+another server. The next console to that guest offers the old answer once
+instead of using it: press enter if it is still right.
 
 **First time on a Linux guest**, the SSH helper also offers to install your
 public key, and every connection after that is silent. Say no and it just
@@ -338,8 +344,8 @@ removed from that account's `~/.ssh/authorized_keys` on the guest, not
 through Omaprox. You can also inspect or clear stored state directly:
 
 ```bash
-cat ~/.config/omaprox/addresses                     # vmid = address, one per line
-cat ~/.config/omaprox/webpages                      # vmid = url, one per line
+cat ~/.config/omaprox/addresses                     # server/vmid/name = address, one per line
+cat ~/.config/omaprox/webpages                      # server/vmid/name = url, one per line
 cat ~/.config/omaprox/rdp-certs                     # address = trusted RDP certificate (SHA-256)
 secret-tool search service omaprox                  # attributes print on stderr
 secret-tool clear service omaprox host 192.168.1.50

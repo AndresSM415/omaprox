@@ -301,8 +301,78 @@ test("omaprox-forget clears an IPv6 address under the name omaprox-rdp gave it",
   writeFileSync(pins, `[fd00::5] = ${PIN}\n10.0.0.5 = ${PIN}\n`);
   writeFileSync(join(dir, "secret-tool"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   env.PATH = dir + ":" + env.PATH;
-  spawnSync("bash", [root + "bin/omaprox-forget", "105", "fd00::5"], { env, timeout: 10000 });
+  spawnSync("bash", [root + "bin/omaprox-forget", "pve:8006", "105", "fd00::5"], { env, timeout: 10000 });
   assert.equal(readFileSync(pins, "utf8"), `10.0.0.5 = ${PIN}\n`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// What the prompts save, for a guest 101 of the server a:8006.
+function answers(helper, files, input, name = "web", server = "a:8006") {
+  const { dir, env } = helper === "rdp" ? rdpSandbox() : sandbox();
+  const cfg = join(env.XDG_CONFIG_HOME, "omaprox");
+  mkdirSync(cfg, { recursive: true });
+  for (const f in files) writeFileSync(join(cfg, f), files[f]);
+  let out;
+  if (helper === "rdp") {
+    out = spawnSync("bash", ["-c", 'source <(sed -n "1,/^# -* no terminal$/p" "$1") --server "$2" --vmid 101 -- "" "$3"\nset_schema() { :; }; attribute() { return 1; }\n'
+      + 'WEBPAGE=$(lookup_webpage) || WEBPAGE=$(old_in "$WEBPAGES_FILE") || WEBPAGE=""; ask "" ""; echo "goes to $ADDRESS"', "_", root + "bin/omaprox-rdp", server, name], { env, input, encoding: "utf8", timeout: 10000 });
+  } else {
+    writeFileSync(join(dir, "ssh"), "#!/bin/bash\necho \"goes to ${@: -1}\"\nexit 0\n", { mode: 0o755 });
+    Object.assign(env, { PATH: dir + ":" + env.PATH, HOME: dir });
+    out = spawnSync("bash", [root + "bin/omaprox-ssh", "--server", server, "--vmid", "101", "--guess", name, "--", "root", ""], { env, input, encoding: "utf8", timeout: 10000 });
+  }
+  const read = (f) => (existsSync(join(cfg, f)) ? readFileSync(join(cfg, f), "utf8") : "");
+  const result = { text: out.stdout + out.stderr, addresses: read("addresses"), webpages: read("webpages") };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+for (const helper of ["ssh", "rdp"]) {
+  const rest = helper === "rdp" ? "bob\npw\n\n" : ""; // the user, the password and the domain
+  const other = "b:8006/101/web = 10.0.0.2\na:8006/102/x = 10.0.0.3\n";
+  test(`omaprox-${helper}: answers are saved for one guest of one server`, { skip: helper === "rdp" && !hasFreerdp && "xfreerdp3 not installed" }, () => {
+    const first = answers(helper, { addresses: other }, "10.0.0.1\n" + rest + "http://a.lan\n");
+    assert.equal(first.addresses, other + "a:8006/101/web = 10.0.0.1\n");
+    assert.equal(first.webpages, "a:8006/101/web = http://a.lan\n");
+    assert.doesNotMatch(first.text, /10\.0\.0\.2/, "another server's guest 101 is not even offered");
+  });
+  test(`omaprox-${helper}: an old answer is offered, never used by itself`, { skip: helper === "rdp" && !hasFreerdp && "xfreerdp3 not installed" }, () => {
+    for (const old of ["101 = 10.0.0.9\n", "a:8006/101/before = 10.0.0.9\n"]) {
+      const files = { addresses: other + old, webpages: old.replace("10.0.0.9", "http://old.lan") };
+      const kept = answers(helper, files, "\n" + rest + "\n");
+      assert.match(kept.text, /maybe on another machine: 10\.0\.0\.9/, old);
+      assert.equal(kept.addresses, other + "a:8006/101/web = 10.0.0.9\n", "enter keeps it, now under this guest");
+      assert.equal(kept.webpages, "a:8006/101/web = http://old.lan\n");
+      const changed = answers(helper, files, "10.0.0.1\n" + rest + "-\n");
+      assert.equal(changed.addresses, other + "a:8006/101/web = 10.0.0.1\n");
+      assert.equal(changed.webpages, "a:8006/101/web = -\n");
+    }
+  });
+}
+
+test("omaprox-ssh: an old \"no page\" is not asked about again", () => {
+  const out = answers("ssh", { addresses: "a:8006/101/web = 10.0.0.1\n", webpages: "101 = -\n" }, "");
+  assert.doesNotMatch(out.text, /Web page|Address or hostname/);
+  assert.match(out.text, /goes to .*10\.0\.0\.1/);
+});
+
+test("the helpers refuse a server that is not a host", () => {
+  for (const args of [["omaprox-ssh", "--server", "a b", "--vmid", "1", "--", "root", "h"], ["omaprox-rdp", "--server", "a=b", "--vmid", "1", "--", "h", "x"], ["omaprox-forget", "a/b", "1"]]) {
+    const { dir, env } = sandbox();
+    const out = spawnSync("bash", [root + "bin/" + args[0], ...args.slice(1)], { env, input: "", encoding: "utf8", timeout: 10000 });
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(out.status, 2, args.join(" "));
+    assert.match(out.stderr, /not a host/);
+  }
+});
+
+test("omaprox-forget drops one guest's answers, not the same number's on another server", () => {
+  const { dir, env } = sandbox();
+  const cfg = join(env.XDG_CONFIG_HOME, "omaprox");
+  mkdirSync(cfg, { recursive: true });
+  writeFileSync(join(cfg, "addresses"), "101 = 1.1.1.1\na:8006/101/web = 1.1.1.2\na:8006/101/before = 1.1.1.3\nb:8006/101/web = 1.1.1.4\na:8006/1011/x = 1.1.1.5\n");
+  spawnSync("bash", [root + "bin/omaprox-forget", "a:8006", "101"], { env, timeout: 10000 });
+  assert.equal(readFileSync(join(cfg, "addresses"), "utf8"), "b:8006/101/web = 1.1.1.4\na:8006/1011/x = 1.1.1.5\n");
   rmSync(dir, { recursive: true, force: true });
 });
 

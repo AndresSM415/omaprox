@@ -49,7 +49,7 @@ Item {
     var key = Cluster.guestKey(guest)
     var config = service.configs[key] || null
     var resolved = Console.resolveAddress(guest, config, service.agentAddresses[key] || "",
-      service.addressOverrides, service.resolvedAddresses)
+      service.addressOverrides, service.resolvedAddresses, service.serverKey)
     var address = resolved.address
     var name = Console.consoleName(guest)
     var values = {
@@ -90,7 +90,7 @@ Item {
         // file, a web page against the container rather than against the node
         // every container on it shares.
         lxcCommand = { script: '"$@"', args: [
-          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", name,
+          service.helperPath("omaprox-ssh"), "--server", service.serverKey, "--vmid", String(guest.vmid), "--guess", name,
           "--", service.nodeSshUser, lxcHost, "pct", "enter", String(guest.vmid)
         ] }
       }
@@ -125,7 +125,7 @@ Item {
         // "--" closes the option list. Without it an address the cluster
         // supplied that merely looks like a flag is parsed as one, and the
         // helper takes its vmid from the argument after it.
-        Quickshell.execDetached([service.helperPath("omaprox-rdp"), "--vmid", String(guest.vmid)]
+        Quickshell.execDetached([service.helperPath("omaprox-rdp"), "--server", service.serverKey, "--vmid", String(guest.vmid)]
           .concat(service.rdpUser !== "" ? ["--user", service.rdpUser] : [])
           .concat(["--", resolved.known ? address : "", name]))
         service.flashStatus(resolved.known ? "RDP: " + address : "RDP: " + guest.name + " — resolving address")
@@ -148,7 +148,7 @@ Item {
       // simply asked for inline, the same terminal the console itself opens
       // in.
       : { script: '"$@"', args: [
-          service.helperPath("omaprox-ssh"), "--vmid", String(guest.vmid), "--guess", name,
+          service.helperPath("omaprox-ssh"), "--server", service.serverKey, "--vmid", String(guest.vmid), "--guess", name,
           "--", service.guestSshUser, resolved.known ? address : ""
         ] }
     consoles.runInTerminal(vmCommand.script, vmCommand.args, title)
@@ -168,15 +168,15 @@ Item {
     var key = Cluster.guestKey(guest)
     var config = service.configs[key] || null
     var resolved = Console.resolveAddress(guest, config, service.agentAddresses[key] || "",
-      service.addressOverrides, service.resolvedAddresses)
+      service.addressOverrides, service.resolvedAddresses, service.serverKey)
     // The address is handed over only for a VM, and only when something
     // actually resolved one. It is the key the keyring entry is filed under: a
     // container has no saved password to clear, and an unresolved address is
     // the guest's own *name*, so passing it would aim `secret-tool clear` at
     // whatever else on the network answers to that name.
     forgetReq.command = guest.type === "qemu" && resolved.known
-      ? [service.helperPath("omaprox-forget"), String(guest.vmid), resolved.address]
-      : [service.helperPath("omaprox-forget"), String(guest.vmid)]
+      ? [service.helperPath("omaprox-forget"), service.serverKey, String(guest.vmid), resolved.address]
+      : [service.helperPath("omaprox-forget"), service.serverKey, String(guest.vmid)]
     forgetReq.running = true
   }
 
@@ -238,12 +238,12 @@ Item {
   // if it has one, and its page in the Proxmox UI otherwise.
   function webUrl(guest) {
     if (!guest) return ""
-    return Web.guestWebUrl(service.host, guest, service.webPages[String(guest.vmid)] || "")
+    return Web.guestWebUrl(service.host, guest, service.webPages[Console.storeKey(service.serverKey, guest)] || "")
   }
 
   function hasWebPage(guest) {
     if (!guest) return false
-    return Web.normalizeWebUrl(service.webPages[String(guest.vmid)] || "") !== ""
+    return Web.normalizeWebUrl(service.webPages[Console.storeKey(service.serverKey, guest)] || "") !== ""
   }
 
   function openGuestPage(guest) {

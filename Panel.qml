@@ -879,7 +879,7 @@ Panel {
     if (!guest) return
     var key = Cluster.guestKey(guest)
     var resolved = Console.resolveAddress(guest, Pve.configs[key] || null,
-      Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses)
+      Pve.agentAddresses[key] || "", Pve.addressOverrides, Pve.resolvedAddresses, Pve.serverKey)
     Pve.consoles.copy(resolved.address, resolved.known ? "address" : "guest name")
   }
 

@@ -156,7 +156,7 @@ Item {
     var guest = selectedGuest
     if (!guest) return ""
     return Console.resolveAddress(guest, selectedConfig, agentAddresses[selectedKey] || "",
-      addressOverrides, resolvedAddresses).address
+      addressOverrides, resolvedAddresses, serverKey).address
   }
 
   // --- status --------------------------------------------------------------
@@ -266,10 +266,12 @@ Item {
     return xdg + "/omaprox/addresses"
   }
   property var resolvedAddresses: ({})
+  // Which server's guests those answers are about.
+  readonly property string serverKey: Address.serverKey(host)
 
   // The page a guest's web button opens, when it has one of its own. Answered
-  // at the same console prompt as the address, filed under the same vmid, and
-  // kept in a second file of the same `vmid = value` shape — see
+  // at the same console prompt as the address, filed under the same key, and
+  // kept in a second file of the same `key = value` shape — see
   // bin/omaprox-rdp for why this is two files and not two columns.
   readonly property string webPageStorePath: {
     var xdg = Quickshell.env("XDG_CONFIG_HOME")
@@ -319,7 +321,7 @@ Item {
       // one the cluster reported. The difference is the first thing worth
       // knowing when the console will not connect.
       addressPinned: selectedGuest
-        ? !!resolvedAddresses[String(selectedGuest.vmid)] : false,
+        ? !!resolvedAddresses[Console.storeKey(serverKey, selectedGuest)] : false,
       thresholds: { memWarn: memWarn, memClear: memClear, storageWarn: storageWarn },
       alarmMemo: alarmMemo,
       showTemplates: showTemplates,

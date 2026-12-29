@@ -44,6 +44,7 @@ if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
   mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 1; }
 fi
 
+SERVER=""
 VMID=""
 # The username to offer when none is saved for the address (the rdpUser
 # setting). Only ever an offer: a second /u: beside the one a saved password
@@ -56,6 +57,9 @@ while [[ ${1:-} == --* ]]; do
     # say — re-entered this loop and took its value from the argument after
     # it, which is the guest's name.
     --) shift; break ;;
+    --server)
+      [[ $# -ge 2 ]] || { echo "--server needs a value" >&2; exit 2; }
+      SERVER=$2; shift 2 ;;
     --vmid)
       [[ $# -ge 2 ]] || { echo "--vmid needs a value" >&2; exit 2; }
       VMID=$2; shift 2 ;;
@@ -75,6 +79,13 @@ if [[ -n $VMID && ! $VMID =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+# The Proxmox server the guest is on, as host:port. It is half of what the answers
+# below are filed under, so it is held to what a host can look like.
+if [[ -n $SERVER ]] && ! (LC_ALL=C; [[ $SERVER =~ ^[][A-Za-z0-9._:-]+$ ]]); then
+  echo "omaprox-rdp: refusing a server that is not a host" >&2
+  exit 2
+fi
+
 ADDRESS=${1:-}
 LABEL=${2:-${1:-}}
 shift 2 2>/dev/null || true
@@ -90,24 +101,50 @@ EXTRA_ARGS=("$@")
 LABEL=${LABEL//[^A-Za-z0-9._:\[\]-]/}
 
 if [[ -z $ADDRESS && -z $VMID ]]; then
-  echo "usage: omaprox-rdp [--vmid N] <address> <label> [xfreerdp args...]" >&2
+  echo "usage: omaprox-rdp [--server HOST:PORT --vmid N] <address> <label> [xfreerdp args...]" >&2
   exit 2
 fi
 
 ADDRESSES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/addresses
 # The guest's own web page, kept beside the addresses in a second file of the
 # same shape rather than as a second column in the first one. Two files of
-# `vmid = value` need no format, no parser and no migration; one file of
-# `vmid = address, url` needs all three the moment a URL contains a comma.
+# `key = value` need no format and no parser; one file of `key = address, url`
+# needs both the moment a URL contains a comma.
 WEBPAGES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/webpages
 
-# `vmid = value`, one per line — the same store bin/omaprox-ssh writes to and
-# the same `key = value` shape as the token file.
+# `server/vmid/name = value`, one per line. A vmid alone would name a different
+# machine on another server, and on this one once the guest was deleted and its
+# number used again. console/console.mjs builds the same key (storeKey). Run by
+# hand without a server, the vmid is all there is to go by.
+guest_key() {
+  if [[ -n $SERVER && -n $LABEL ]]; then printf '%s' "$SERVER/$VMID/$LABEL"; else printf '%s' "$VMID"; fi
+}
+
+# The same store bin/omaprox-ssh writes to.
 # The key is compared as a literal string, never interpolated into a regex or
 # a sed script. `awk -v` hands it over as data, so a key is only ever a name.
 lookup_in() {
   [[ -n $VMID ]] || return 1
-  lookup_kv "$1" "$VMID"
+  lookup_kv "$1" "$(guest_key)"
+}
+
+# What was answered for this number when it may have been another machine: the
+# guest had another name then, or it was saved before 1.0.0, which did not write
+# down the server. Never used as it is, only offered at the prompt.
+old_in() {
+  [[ -n $VMID && $(guest_key) != "$VMID" && -f $1 ]] || return 1
+  local v
+  v=$(awk -v k="$(guest_key)" -v n="$VMID" -v s="$SERVER/$VMID/" '
+        { eq = index($0, "=")
+          if (eq == 0) next
+          key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
+          gsub(/^[ \t]+|[ \t]+$/, "", key)
+          sub(/^[ \t]+/, "", val)
+          if (key == n) plain = val
+          else if (key != k && index(key, s) == 1) named = val }
+        END { print (named != "" ? named : plain) }' "$1")
+  [[ -n $v ]] || return 1
+  printf '%s' "$v"
 }
 
 # The same, keyed by anything: the certificate pins below are filed under the
@@ -131,9 +168,12 @@ lookup_kv() {
 # this" and "never set this" leave the file in the same state.
 store_in() {
   [[ -n $VMID ]] || return 0
-  store_kv "$1" "$VMID" "$2"
+  # One per guest: what was saved for this number before goes, whatever name it
+  # was under.
+  store_kv "$1" "$(guest_key)" "$2" "$VMID" "$SERVER/$VMID/"
 }
 
+# The last two are optional: another key to drop, and how the keys start that go too.
 store_kv() {
   [[ -n $2 ]] || return 0
   # One entry is one line. A value carrying a newline would write a second
@@ -148,12 +188,12 @@ store_kv() {
   mkdir -p "$(dirname "$1")"
   local tmp
   tmp=$(mktemp "$1.XXXXXX") || return 1
-  { [[ -f $1 ]] && awk -v k="$2" '
+  { [[ -f $1 ]] && awk -v k="$2" -v n="${4:-$2}" -v s="${5:-}" '
         { eq = index($0, "=")
           if (eq > 0) {
             key = substr($0, 1, eq - 1)
             gsub(/^[ \t]+|[ \t]+$/, "", key)
-            if (key == k) next
+            if (key == k || key == n || (s != "" && index(key, s) == 1)) next
           }
           print }' "$1"
     [[ -n $3 ]] && printf '%s = %s\n' "$2" "$3"; } >"$tmp"
@@ -636,7 +676,7 @@ launch_watched() {
 # it feels like, and a VM with a docker bridge routinely offers 172.17.0.1 —
 # and before this, the only way to overrule one was to go and edit shell.json.
 ask() {
-  local default_user=$1 default_domain=$2 previous=$ADDRESS reply
+  local default_user=$1 default_domain=$2 previous=$ADDRESS offer=$ADDRESS reply
 
   echo
   echo "  $LABEL${ADDRESS:+  ·  $ADDRESS}"
@@ -646,15 +686,21 @@ ask() {
     echo "  No known address for $LABEL${VMID:+ (vmid $VMID)}."
     echo "  Asked once, then remembered in $ADDRESSES_FILE."
     echo
+    offer=$(old_in "$ADDRESSES_FILE") && valid_address "$offer" || offer=""
+    if [[ -n $offer ]]; then
+      echo "  Used before for number $VMID, maybe on another machine: $offer"
+      echo "  Press enter only if that is still $LABEL."
+      echo
+    fi
   fi
   while :; do
-    if [[ -n $ADDRESS ]]; then
-      read -rp "  Address [$ADDRESS]: " reply
+    if [[ -n $offer ]]; then
+      read -rp "  Address [$offer]: " reply
     else
       read -rp "  Address or hostname: " reply
     fi
     reply=${reply// /}
-    [[ -n $reply ]] || reply=$ADDRESS
+    [[ -n $reply ]] || reply=$offer
     if [[ -z $reply ]]; then
       echo "  No address entered — nothing to connect to." >&2
       exit 2
@@ -708,6 +754,9 @@ ask() {
     elif [[ -n $reply ]]; then
       WEBPAGE=$reply
       store_webpage "$WEBPAGE"
+    elif [[ -n $WEBPAGE ]]; then
+      # Kept, and if it was an old answer, now this guest's.
+      store_webpage "$WEBPAGE"
     fi
   fi
   echo
@@ -743,7 +792,8 @@ if [[ ! -t 0 ]]; then
   fi
 
   vmid_args=()
-  [[ -n $VMID ]] && vmid_args=(--vmid "$VMID")
+  [[ -n $SERVER ]] && vmid_args+=(--server "$SERVER")
+  [[ -n $VMID ]] && vmid_args+=(--vmid "$VMID")
   [[ -n $DEFAULT_USER ]] && vmid_args+=(--user "$DEFAULT_USER")
   quoted=$(printf '%q ' "$0" ${vmid_args[@]+"${vmid_args[@]}"} -- "$ADDRESS" "$LABEL" \
     ${EXTRA_ARGS+"${EXTRA_ARGS[@]}"})
@@ -765,7 +815,7 @@ set_schema
 USERNAME=$(attribute username) || USERNAME=$DEFAULT_USER
 DOMAIN=$(attribute domain) || DOMAIN=""
 PASSWORD=""
-WEBPAGE=$(lookup_webpage) || WEBPAGE=""
+WEBPAGE=$(lookup_webpage) || WEBPAGE=$(old_in "$WEBPAGES_FILE" | tr -d '[:cntrl:]') || WEBPAGE=""
 # "-" is the stored marker for "asked, declined" that keeps bin/omaprox-ssh
 # from asking again; as a prefill it is not an answer, it is the absence of one.
 [[ $WEBPAGE == "-" ]] && WEBPAGE=""

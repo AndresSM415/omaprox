@@ -1,10 +1,9 @@
 // Where a console goes, and the command that opens it.
 import { PLAIN_NAME, validAddress } from "../core/address.mjs";
 
-// The vmid=address lines a console helper writes to ~/.config/omaprox/addresses
-// the first time it has to ask, in the same `key = value` style as the token
-// file. One vmid per line is enough — Proxmox enforces cluster-wide unique
-// vmids, so there is no need to also key on node or guest type.
+// The lines a console helper writes to ~/.config/omaprox/addresses the first
+// time it has to ask, in the same `key = value` style as the token file. The key
+// is server/vmid/name (storeKey). Before 1.0.0 it was the vmid alone.
 /** @param {string} text @returns {Record<string, string>} */
 export function parseAddressStore(text) {
   /** @type {Record<string, string>} */
@@ -13,7 +12,7 @@ export function parseAddressStore(text) {
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
     if (line === "" || line.charAt(0) === "#") continue;
-    var pair = line.match(/^(\d+)\s*=\s*(.+)$/);
+    var pair = line.match(/^(\d+|[^\s=\/]+\/\d+\/[^\s=\/]+)\s*=\s*(.+)$/);
     if (pair) out[pair[1]] = pair[2].trim();
   }
   return out;
@@ -25,6 +24,27 @@ export function parseAddressStore(text) {
 export function consoleName(guest) {
   var name = String(guest.name || "");
   return name.toLowerCase() === "vm " + guest.vmid ? "vm" + guest.vmid : name;
+}
+
+// What an answer from the prompt is filed under. A vmid alone names a different
+// machine on another server, and on the same one once the guest was deleted and
+// its number used again, so the server and the guest's name are part of it. The
+// helpers build the same key (guest_key).
+/** @param {string} server @param {{vmid: number|string, name?: string}} guest @returns {string} */
+export function storeKey(server, guest) {
+  return server + "/" + guest.vmid + "/" + consoleName(guest);
+}
+
+// Whether an address was typed for this number that may be another machine's:
+// the guest had another name, or the server was not written down yet. It is not
+// used, but it means asking: the helper offers it as the answer.
+/** @param {Record<string, string>|null} stored @param {string} server @param {{vmid: number|string, name?: string}} guest @returns {boolean} */
+export function hasOldAddress(stored, server, guest) {
+  var vmid = String(guest.vmid), key = storeKey(server, guest);
+  for (var k in stored || {})
+    if (k !== key && (k === vmid || k.indexOf(server + "/" + vmid + "/") === 0)
+        && validAddress(/** @type {Record<string, string>} */ (stored)[k])) return true;
+  return false;
 }
 
 // Where a console session should point. In priority order: an explicit
@@ -41,15 +61,14 @@ export function consoleName(guest) {
 // A source holding something that is not an address is skipped, not used:
 // the agent's answer comes from inside the guest, and the stored and
 // configured ones are files anyone could have edited by hand.
-/** @param {{vmid: number|string, name?: string}} guest @param {GuestConfig|null} config @param {string} agentAddress @param {Record<string, string>|null} overrides @param {Record<string, string>|null} stored @returns {{address: string, known: boolean}} */
-export function resolveAddress(guest, config, agentAddress, overrides, stored) {
-  var vmid = String(guest.vmid);
+/** @param {{vmid: number|string, name?: string}} guest @param {GuestConfig|null} config @param {string} agentAddress @param {Record<string, string>|null} overrides @param {Record<string, string>|null} stored @param {string} server @returns {{address: string, known: boolean}} */
+export function resolveAddress(guest, config, agentAddress, overrides, stored, server) {
   var candidates = [
-    overrides ? overrides[vmid] : "",
-    stored ? stored[vmid] : "",
-    config ? config.address : "",
-    agentAddress,
+    overrides ? overrides[String(guest.vmid)] : "",
+    stored ? stored[storeKey(server, guest)] : "",
   ];
+  if (!hasOldAddress(stored, server, guest) || validAddress(candidates[1]))
+    candidates.push(config ? config.address : "", agentAddress);
   for (var i = 0; i < candidates.length; i++) {
     var candidate = String(candidates[i] || "").trim();
     if (candidate !== "" && validAddress(candidate))

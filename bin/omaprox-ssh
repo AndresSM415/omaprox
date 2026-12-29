@@ -2,7 +2,7 @@
 # Open an SSH console, setting up key authentication the first time so there is
 # never a password prompt again.
 #
-#   omaprox-ssh [--vmid N --guess NAME] <user> <host> [command...]
+#   omaprox-ssh [--server HOST:PORT --vmid N --guess NAME] <user> <host> [command...]
 #
 # Deliberately does NOT store an SSH password anywhere. A stored password is a
 # worse version of the thing SSH already solves properly: an authorized key is
@@ -33,12 +33,16 @@ if [[ -z $PRIVATE || ! -d $PRIVATE || ! -O $PRIVATE ]]; then
   mkdir -p -- "$PRIVATE" && chmod 700 -- "$PRIVATE" || { echo "cannot make a private folder at $PRIVATE" >&2; exit 1; }
 fi
 
+SERVER=""
 VMID=""
 GUESS=""
 while [[ ${1:-} == --* ]]; do
   case $1 in
     # Everything after this is data, however much it looks like an option.
     --) shift; break ;;
+    --server)
+      [[ $# -ge 2 ]] || { echo "--server needs a value" >&2; exit 2; }
+      SERVER=$2; shift 2 ;;
     --vmid)
       [[ $# -ge 2 ]] || { echo "--vmid needs a value" >&2; exit 2; }
       VMID=$2; shift 2 ;;
@@ -61,6 +65,13 @@ GUESS=${GUESS//[^A-Za-z0-9._-]/}
 # something other than a name.
 if [[ -n $VMID && ! $VMID =~ ^[0-9]+$ ]]; then
   echo "omaprox-ssh: refusing a non-numeric vmid" >&2
+  exit 2
+fi
+
+# The Proxmox server the guest is on, as host:port. It is half of what the answers
+# below are filed under, so it is held to what a host can look like.
+if [[ -n $SERVER ]] && ! (LC_ALL=C; [[ $SERVER =~ ^[][A-Za-z0-9._:-]+$ ]]); then
+  echo "omaprox-ssh: refusing a server that is not a host" >&2
   exit 2
 fi
 
@@ -95,15 +106,20 @@ fi
 
 ADDRESSES_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/omaprox/addresses
 
-# `vmid = address`, one per line, the same `key = value` shape as the token
-# file. Proxmox enforces cluster-wide unique vmids, so the vmid alone is
-# enough to key on — no need to also track which node or guest type.
+# `server/vmid/name = value`, one per line. A vmid alone would name a different
+# machine on another server, and on this one once the guest was deleted and its
+# number used again. console/console.mjs builds the same key (storeKey). Run by
+# hand without a server, the vmid is all there is to go by.
+guest_key() {
+  if [[ -n $SERVER && -n $GUESS ]]; then printf '%s' "$SERVER/$VMID/$GUESS"; else printf '%s' "$VMID"; fi
+}
+
 # The key is compared as a literal string rather than interpolated into a
 # regex or a sed script; `awk -v` hands it over as data.
 lookup_in() {
   [[ -n $VMID && -f $1 ]] || return 1
   local v
-  v=$(awk -v k="$VMID" '
+  v=$(awk -v k="$(guest_key)" '
         { eq = index($0, "=")
           if (eq == 0) next
           key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
@@ -115,7 +131,27 @@ lookup_in() {
   printf '%s' "$v"
 }
 
-# One entry is one line. A value carrying a newline would forge an entry for a
+# What was answered for this number when it may have been another machine: the
+# guest had another name then, or it was saved before 1.0.0, which did not write
+# down the server. Never used as it is, only offered at the prompt.
+old_in() {
+  [[ -n $VMID && $(guest_key) != "$VMID" && -f $1 ]] || return 1
+  local v
+  v=$(awk -v k="$(guest_key)" -v n="$VMID" -v s="$SERVER/$VMID/" '
+        { eq = index($0, "=")
+          if (eq == 0) next
+          key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
+          gsub(/^[ \t]+|[ \t]+$/, "", key)
+          sub(/^[ \t]+/, "", val)
+          if (key == n) plain = val
+          else if (key != k && index(key, s) == 1) named = val }
+        END { print (named != "" ? named : plain) }' "$1")
+  [[ -n $v ]] || return 1
+  printf '%s' "$v"
+}
+
+# One entry is one line, and one per guest: what was saved for this number before
+# goes, whatever name it was under. A value carrying a newline would forge an entry for a
 # vmid nobody touched, pinning another guest's console to a host of its
 # choosing — the guest name reaches here as a fallback, so it must be checked.
 store_in() {
@@ -128,15 +164,15 @@ store_in() {
   mkdir -p "$(dirname "$1")"
   local tmp
   tmp=$(mktemp "$1.XXXXXX") || return 1
-  { [[ -f $1 ]] && awk -v k="$VMID" '
+  { [[ -f $1 ]] && awk -v n="$VMID" -v s="$SERVER/$VMID/" '
         { eq = index($0, "=")
           if (eq > 0) {
             key = substr($0, 1, eq - 1)
             gsub(/^[ \t]+|[ \t]+$/, "", key)
-            if (key == k) next
+            if (key == n || index(key, s) == 1) next
           }
           print }' "$1"
-    [[ -n $2 ]] && printf '%s = %s\n' "$VMID" "$2"; } >"$tmp"
+    [[ -n $2 ]] && printf '%s = %s\n' "$(guest_key)" "$2"; } >"$tmp"
   mv "$tmp" "$1" || { rm -f "$tmp"; return 1; }
 }
 
@@ -159,8 +195,15 @@ if [[ -z $HOST && -n $VMID ]]; then
     echo "  Asked once, then remembered in $ADDRESSES_FILE."
     echo "  (Press F on the guest to be asked again.)"
     echo
-    read -rp "  Address or hostname: " HOST
+    OLD=$(old_in "$ADDRESSES_FILE") && valid_address "$OLD" || OLD=""
+    if [[ -n $OLD ]]; then
+      echo "  Used before for number $VMID, maybe on another machine: $OLD"
+      echo "  Press enter only if that is still ${GUESS:-this guest}."
+      echo
+    fi
+    read -rp "  Address or hostname${OLD:+ [$OLD]}: " HOST
     HOST=${HOST// /}
+    HOST=${HOST:-$OLD}
     if [[ -z $HOST ]]; then
       HOST=$GUESS
       echo "  Using '$HOST' — that may not resolve to anything."
@@ -182,10 +225,17 @@ fi
 # its node, so its host is the node's and is always known; gated on the address
 # being missing, this question could never reach one, and a container running a
 # service is the guest most likely to have a page worth pinning.
-if [[ -n $VMID ]] && ! lookup_webpage >/dev/null; then
+# An old "no page" still counts: unlike an old page, it cannot lead anywhere wrong.
+OLD=$(old_in "$WEBPAGES_FILE") || OLD=""
+if [[ -n $VMID && $OLD != "-" ]] && ! lookup_webpage >/dev/null; then
   echo
-  read -rp "  Web page for ${GUESS:-this guest} (blank for the Proxmox page): " webpage
+  if [[ -n $OLD ]]; then
+    read -rp "  Web page for ${GUESS:-this guest} [$(printf '%s' "$OLD" | tr -d '[:cntrl:]')]  (- for none): " webpage
+  else
+    read -rp "  Web page for ${GUESS:-this guest} (blank for the Proxmox page): " webpage
+  fi
   webpage=${webpage// /}
+  webpage=${webpage:-$OLD}
   # Recorded either way. Blank means "no page, stop asking"; the store keeps a
   # marker line so the question does not come back on every console, and F
   # clears it along with everything else when you want to be asked again.

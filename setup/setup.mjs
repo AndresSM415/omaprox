@@ -42,6 +42,8 @@ export function tokenId(token) {
 export function setupCommands(id, want) {
   if (want.onlyCa) return "cat /etc/pve/pve-root-ca.pem\n";
   if (!TOKEN_ID.test(id)) return "";
+  // A new token's line has the user outside any quotes, so only a plain one goes in.
+  if (want.create && !/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$/.test(id)) return "";
   var user = id.split("!")[0], name = id.split("!")[1];
   var token = "--tokens '" + id + "'";
   var lines = [];

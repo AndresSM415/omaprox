@@ -94,10 +94,25 @@ test("resolveAddress: override, typed, config, agent, then the name; invalid sou
   assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", { 101: "10.0.0.1" }, {})), { address: "10.0.0.1", known: true });
   assert.deepEqual(plain(Console.resolveAddress(g, cfg, "10.0.0.3", {}, {})), { address: "10.0.0.2", known: true });
   assert.deepEqual(plain(Console.resolveAddress(g, null, "10.0.0.3", {}, {})), { address: "10.0.0.3", known: true });
-  assert.deepEqual(plain(Console.resolveAddress(g, cfg, "172.17.0.1", {}, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true },
+  assert.deepEqual(plain(Console.resolveAddress(g, cfg, "172.17.0.1", {}, { "pve:8006/101/win11": "10.0.0.4" }, "pve:8006")), { address: "10.0.0.4", known: true },
     "an address typed at the prompt is not overruled by the one it replaced");
-  assert.deepEqual(plain(Console.resolveAddress(g, null, "", null, { 101: "10.0.0.4" })), { address: "10.0.0.4", known: true });
-  assert.deepEqual(plain(Console.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { 101: "-o" })), { address: "win11", known: false });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "", null, { "pve:8006/101/win11": "10.0.0.4" }, "pve:8006")), { address: "10.0.0.4", known: true });
+  assert.deepEqual(plain(Console.resolveAddress(g, null, "", { 101: "x\n/drive:a" }, { "pve:8006/101/win11": "-o" }, "pve:8006")), { address: "win11", known: false });
+});
+
+test("a typed address is for one guest of one server, and an old one means asking", () => {
+  const stored = Console.parseAddressStore("a:8006/101/web = 10.0.0.1\nb:8006/101/db = 10.0.0.2\n102 = 10.0.0.3\n");
+  const on = (server, vmid, name, agent = "", overrides = {}) => plain(Console.resolveAddress({ vmid, name }, null, agent, overrides, stored, server));
+  assert.deepEqual(on("a:8006", 101, "web"), { address: "10.0.0.1", known: true });
+  assert.deepEqual(on("b:8006", 101, "db"), { address: "10.0.0.2", known: true }, "the same number on another server is another machine");
+  assert.deepEqual(on("c:8006", 101, "web"), { address: "web", known: false });
+  assert.deepEqual(on("c:8006", 101, "web", "10.0.0.9"), { address: "10.0.0.9", known: true }, "another server's answer is no reason to ask");
+  assert.deepEqual(on("a:8006", 101, "new", "10.0.0.9"), { address: "new", known: false }, "a number used again asks");
+  assert.deepEqual(on("a:8006", 102, "x"), { address: "x", known: false }, "saved without a server: asks");
+  assert.deepEqual(on("a:8006", 102, "x", "", { 102: "10.0.0.5" }), { address: "10.0.0.5", known: true }, "shell.json still decides");
+  assert.equal(Address.serverKey("https://PVE.lan/"), "pve.lan:8006");
+  assert.equal(Address.serverKey("pve.lan:8006"), "pve.lan:8006");
+  assert.equal(Address.serverKey("fd00::1"), "[fd00::1]:8006");
 });
 
 test("URLs: node names are encoded, deep links point at the right guest", () => {
@@ -153,7 +168,9 @@ test("config: Windows only for w* QEMU ostypes; a container's static address", (
   assert.equal(GuestConfig.osLabel("lxc", "debian"), "Debian");
 });
 
-test("address store: vmid = address lines, comments and junk ignored", () => {
+test("address store: key = value lines, comments and junk ignored", () => {
+  assert.deepEqual(plain(Console.parseAddressStore("pve.lan:8006/101/web = 10.0.0.5\n[fd00::1]:8006/7/a.b-c=x\na/b/c = d\n/1/x = y\n")),
+    { "pve.lan:8006/101/web": "10.0.0.5", "[fd00::1]:8006/7/a.b-c": "x" });
   assert.deepEqual(plain(Console.parseAddressStore("# x\n101 = 10.0.0.5\nnot a line\n102=host.lan\n")), { 101: "10.0.0.5", 102: "host.lan" });
 });
 

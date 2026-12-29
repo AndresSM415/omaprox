@@ -197,6 +197,11 @@ and 0.3.4 added the rest. What changed, so none of it gets undone by accident:
   page into the overview, and `s` acted on the first guest there. A page whose
   guest is gone says so (`Views.buildRows`), and what was kept about a guest
   goes with it (`Cluster.forgetGone`).
+- **An answer is for one guest of one server** (1.0.0). Addresses and web pages
+  typed at the console prompt were filed by vmid alone, so after connecting
+  another Proxmox the console opened the old one's guest of that number. The key
+  is `server/vmid/name` (`Console.storeKey`, `guest_key` in the helpers). An
+  answer under an older key is offered at the prompt and never used by itself.
 - **No clock in a binding** (1.0.0). `Date.now()` is read when something else
   changes, and nothing changes while a host is down: Turn on, meant to be
   offered ten minutes after a failed reboot, never was. A timer clears

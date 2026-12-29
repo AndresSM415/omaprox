@@ -41,6 +41,7 @@ test("commands: changing a token never makes or replaces one", () => {
 
 test("commands: a token id that could end its quotes makes no commands", () => {
   for (const id of ["a\u0007b@pam!x", "a\u001b[2Kb@pam!x", "a\u009bb@pam!x", "a\u202eb@pam!x", "a\u200bb@pam!x", "a@pam!x'; reboot; '", "a b@pam!x", "a@pam!$(id)", "a@pam!x\nreboot", "", "omaprox"]) assert.equal(Steps.setupCommands(id, { power: true }), "", id);
+  assert.equal(Steps.setupCommands("root;id@pam!omaprox", { create: true }), "", "a new token's user is not in quotes");
   assert.equal(Steps.tokenId("a'b@pam!x=" + SECRET), "");
   assert.equal(Steps.tokenId(TOKEN), "root@pam!omaprox");
 });
